@@ -89,6 +89,11 @@ def run_hidden(
     return _impl().run_hidden(args, timeout_s=timeout_s)
 
 
+def database_in_use(path: Path) -> bool:
+    """True when another process has the database file in use (restore busy check)."""
+    return _impl().database_in_use(path)
+
+
 def process_started_at() -> dt.datetime | None:
     """When this process started, in UTC; None where the platform won't say."""
     return _impl().process_started_at()

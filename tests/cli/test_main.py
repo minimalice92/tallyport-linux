@@ -216,11 +216,12 @@ def test_internal_error_exit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert "RuntimeError" in err.getvalue() and "s3cr3t" not in err.getvalue()
 
 
-def test_default_store_is_the_credential_manager_store() -> None:
-    from tallyport.secrets.wincred import WinCredStore
+def test_default_store_is_the_platform_store() -> None:
+    from tallyport.platform import make_secret_store
 
-    s = cli._default_store(identity())
-    assert isinstance(s, WinCredStore)  # constructed only, never read here
+    ident = identity()
+    # constructed only, never read here; the class is the platform's store
+    assert type(cli._default_store(ident)) is type(make_secret_store(ident))
 
 
 def test_real_process_writes_only_protocol_to_stdout(db: Path, tmp_path: Path) -> None:

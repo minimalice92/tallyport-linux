@@ -374,6 +374,23 @@ def migration_lock_path(identity: Identity, local_appdata: str | None = None) ->
 # --- Process start time (start-up measurement, plan: Sync performance item 7) ----------
 
 
+def database_in_use(path: Path) -> bool:
+    """True when another process has `path` open: Windows refuses the rename while
+    any handle lives, which is what the restore busy check probes with."""
+    probe = Path(str(path) + ".busy-check")
+    try:
+        os.replace(path, probe)
+    except OSError:
+        return True
+    for _ in range(20):
+        try:
+            probe.replace(path)
+            return False
+        except OSError:
+            time.sleep(0.05)
+    return True
+
+
 def process_started_at() -> dt.datetime | None:  # pragma: no cover (real Win32)
     """When this process started, in UTC; for a PyInstaller one-file build, when its
     bootloader parent started (unpacking is part of the start-up cost). None if

@@ -74,8 +74,6 @@ class FakeSecretService:
     def module(self) -> Any:
         service = self
         return SimpleNamespace(
-            dbus_connection=lambda: SimpleNamespace(
-                get_collection=lambda: service.collection
-            ),
+            dbus_connection=lambda: SimpleNamespace(get_collection=lambda: service.collection),
             exceptions=SimpleNamespace(SecretStorageException=FakeSecretError),
         )

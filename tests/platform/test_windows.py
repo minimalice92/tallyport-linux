@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,11 @@ import pytest
 from tallyport import branding
 from tallyport.contracts.platform import NamedMutex, Schedule, Scheduler
 from tallyport.platform import task_xml, windows
+
+pytestmark = pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Windows platform tests (schtasks paths, msvcrt, Win32 mutex)",
+)
 
 IDENT = branding.Identity(app_id="acme", display_name="Acme")
 D5 = (dt.time(0), dt.time(6), dt.time(12), dt.time(18))

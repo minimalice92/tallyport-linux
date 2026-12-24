@@ -28,7 +28,7 @@ import subprocess
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Final
 
 from tallyport.branding import Identity
 from tallyport.contracts.platform import Schedule
@@ -131,9 +131,7 @@ class SystemdScheduler:
         )
 
     def timer_text(self, schedule: Schedule) -> str:
-        times = "".join(
-            f"OnCalendar=*-*-* {t:%H:%M}:00\n" for t in dict.fromkeys(schedule.times)
-        )
+        times = "".join(f"OnCalendar=*-*-* {t:%H:%M}:00\n" for t in dict.fromkeys(schedule.times))
         return (
             "[Unit]\n"
             f"Description={self.identity.display_name} sync timer\n"
@@ -267,6 +265,28 @@ class FileLock:
         return False
 
 
+def database_in_use(path: Path) -> bool:
+    """True when another process has `path` open: scan /proc for fd links, the
+    Linux equivalent of the Windows rename probe (any open handle counts, SQLite
+    included; this process's own handles are skipped)."""
+    target = str(Path(path).resolve())
+    try:
+        procs = [p for p in Path("/proc").iterdir() if p.name.isdigit()]
+    except OSError:
+        return False
+    for proc in procs:
+        try:
+            for fd in (proc / "fd").iterdir():
+                try:
+                    if os.readlink(fd) == target:
+                        return True
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return False
+
+
 def process_started_at() -> dt.datetime | None:
     """When this process started, in UTC; None if /proc won't say."""
     try:
@@ -276,7 +296,7 @@ def process_started_at() -> dt.datetime | None:
         ticks = int(stat.rpartition(")")[2].split()[19])
         uptime = float(Path("/proc/uptime").read_text().split()[0])
         hz = os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError):
+    except OSError, ValueError, IndexError:
         return None
     boot = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=uptime)
     return boot + dt.timedelta(seconds=ticks / hz)

@@ -246,7 +246,10 @@ def _loopback_origin(origin: str) -> bool:
 
 class _HttpServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = False  # never share a port with another listener
+    # SO_REUSEADDR lets the port be rebound once our own sockets sit in TIME_WAIT
+    # (a restart); it never lets a second live listener bind the same port, which
+    # is the rule kept here. Windows adds SO_EXCLUSIVEADDRUSE in server_bind.
+    allow_reuse_address = True  # never share a port with another live listener
 
     def __init__(self, address: tuple[str, int], host: HttpHost) -> None:
         self.host = host

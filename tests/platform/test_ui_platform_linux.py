@@ -17,9 +17,7 @@ from tallyport.ui.platform import (
     start_menu_shortcut,
 )
 
-pytestmark = pytest.mark.skipif(
-    not sys.platform.startswith("linux"), reason="linux lane E seams"
-)
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux lane E seams")
 
 IDENT = Identity(app_id="uitest", display_name="Test App")
 

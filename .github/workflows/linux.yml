@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Linux CI for the port: lint and tests on ubuntu, Python 3.14. Runs without
+# secrets. wxPython has no Linux wheels, so the runtime lock installs without it
+# here; Windows CI covers wx, mypy, licenses and the packaging lane.
+name: Linux CI
+
+on:
+  pull_request:
+  push:
+    branches: [master, "bionic/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+
+      - name: Install locked dependencies (hashes required; wxPython excluded)
+        run: |
+          python - <<'EOF'
+          import pathlib
+          lines = pathlib.Path("requirements/runtime.txt").read_text().split("\n")
+          out, i = [], 0
+          while i < len(lines):
+              line = lines[i]
+              if line.lower().startswith("wxpython=="):
+                  i += 1
+                  while i < len(lines) and (lines[i].startswith(" ") or lines[i].startswith("\t")):
+                      i += 1
+                  continue
+              out.append(line)
+              i += 1
+          pathlib.Path("/tmp/runtime-linux.txt").write_text("\n".join(out))
+          EOF
+          python -m pip install --require-hashes --no-deps -r /tmp/runtime-linux.txt -r requirements/dev.txt
+
+      - name: Lint and format
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Tests (recorded, no network; coverage gated on Windows CI)
+        run: python -m pytest -m "not sandbox" -q

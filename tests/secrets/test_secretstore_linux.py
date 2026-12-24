@@ -80,7 +80,9 @@ def test_empty_stored_value_is_unavailable(store: LinuxSecretStore, ss: FakeSecr
         store.get(target)
 
 
-def test_non_string_stored_value_is_unavailable(store: LinuxSecretStore, ss: FakeSecretService) -> None:
+def test_non_string_stored_value_is_unavailable(
+    store: LinuxSecretStore, ss: FakeSecretService
+) -> None:
     target = IDENT.cred_db_key
     store.set(target, SECRET)
     ss.collection.items[("credtest", target)].secret = b"not-a-string"  # type: ignore[assignment]
@@ -88,7 +90,9 @@ def test_non_string_stored_value_is_unavailable(store: LinuxSecretStore, ss: Fak
         store.get(target)
 
 
-def test_read_failure_becomes_secret_unavailable(store: LinuxSecretStore, ss: FakeSecretService) -> None:
+def test_read_failure_becomes_secret_unavailable(
+    store: LinuxSecretStore, ss: FakeSecretService
+) -> None:
     target = IDENT.cred_client_id
     store.set(target, SECRET)
     ss.collection.fail_read = FakeSecretError(
@@ -106,9 +110,7 @@ def test_write_and_delete_failures_never_carry_the_value(
     store: LinuxSecretStore, ss: FakeSecretService
 ) -> None:
     target = IDENT.cred_client_id
-    ss.collection.fail_write = FakeSecretError(
-        "org.freedesktop.DBus.Error.AccessDenied", "denied"
-    )
+    ss.collection.fail_write = FakeSecretError("org.freedesktop.DBus.Error.AccessDenied", "denied")
     with pytest.raises(SecretWriteError) as info:
         store.set(target, SECRET)
     assert SECRET not in str(info.value) and SECRET not in repr(info.value)
@@ -116,9 +118,7 @@ def test_write_and_delete_failures_never_carry_the_value(
     assert info.value.__cause__ is None and info.value.__suppress_context__
     ss.collection.fail_write = None
     store.set(target, SECRET)
-    ss.collection.fail_delete = FakeSecretError(
-        "org.freedesktop.DBus.Error.AccessDenied", "denied"
-    )
+    ss.collection.fail_delete = FakeSecretError("org.freedesktop.DBus.Error.AccessDenied", "denied")
     with pytest.raises(SecretWriteError):
         store.delete(target)
 
@@ -134,9 +134,7 @@ def test_write_and_delete_failures_never_carry_the_value(
         "",
     ],
 )
-def test_targets_outside_the_namespace_are_refused(
-    store: LinuxSecretStore, target: str
-) -> None:
+def test_targets_outside_the_namespace_are_refused(store: LinuxSecretStore, target: str) -> None:
     for call in (
         lambda: store.get(target),
         lambda: store.delete(target),

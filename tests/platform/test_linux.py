@@ -86,9 +86,7 @@ def test_register_writes_units_and_enables_timer(tmp_path: Path) -> None:
     assert "Persistent=true" in timer
     assert "Unit=acme-sync.service" in timer
     assert "WantedBy=timers.target" in timer
-    assert any(
-        c[2] == "enable" and c[-1] == "acme-sync.timer" for c in fake.calls
-    )
+    assert any(c[2] == "enable" and c[-1] == "acme-sync.timer" for c in fake.calls)
     assert sched.is_registered()
 
 
