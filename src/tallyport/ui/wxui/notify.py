@@ -28,7 +28,7 @@ class WxNotifier:  # pragma: no cover (needs a display and a session; hands-on c
         shortcut = start_menu_shortcut(identity)
         # MSWUseToasts would create a shortcut itself if none exists; only the
         # installer makes one, so without it fall back to balloons.
-        if shortcut.exists():
+        if shortcut is not None and shortcut.exists():
             try:
                 self.toasts = bool(
                     WXA.NotificationMessage.MSWUseToasts(str(shortcut), identity.app_user_model_id)

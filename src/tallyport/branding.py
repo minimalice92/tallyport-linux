@@ -11,6 +11,7 @@ through the coordinator.
 from __future__ import annotations
 
 import os
+import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -118,12 +119,20 @@ class Identity:
         return self.display_name[:LINK_CLIENT_NAME_MAX]
 
     def data_dir(self, local_appdata: str | None = None) -> Path:
-        """Per-user data folder: %LOCALAPPDATA%\\<app-id> (F26)."""
-        base = (
-            local_appdata
-            or os.environ.get("LOCALAPPDATA")
-            or str(Path.home() / "AppData" / "Local")
-        )
+        """Per-user data folder: %LOCALAPPDATA%\\<app-id> on Windows; the XDG data
+        folder on Linux (~/.local/share/<app-id>, or $XDG_DATA_HOME) (F26)."""
+        if sys.platform == "win32":
+            base = (
+                local_appdata
+                or os.environ.get("LOCALAPPDATA")
+                or str(Path.home() / "AppData" / "Local")
+            )
+        else:
+            base = (
+                local_appdata
+                or os.environ.get("XDG_DATA_HOME")
+                or str(Path.home() / ".local" / "share")
+            )
         return Path(base) / self.app_id
 
     def database_path(self, local_appdata: str | None = None) -> Path:

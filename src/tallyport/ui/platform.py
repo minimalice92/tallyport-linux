@@ -40,10 +40,13 @@ def app_icon_path() -> Path:
     return icon_path(branding.ICON_APP)
 
 
-def start_menu_shortcut(identity: branding.Identity, appdata: str | None = None) -> Path:
+def start_menu_shortcut(identity: branding.Identity, appdata: str | None = None) -> Path | None:
     """The Start menu shortcut the installer creates (lane H) and toasts need: it
     carries the AppUserModelID. Named after the display name, the one place users
-    see it."""
+    see it. None on Linux: wx notifications ride D-Bus, with no shortcut to carry
+    an identity."""
+    if sys.platform != "win32":
+        return None
     import os
 
     roaming = Path.home() / "AppData" / "Roaming"  # glossary: ok (a path)
@@ -113,12 +116,26 @@ def quit_event_name(identity: branding.Identity) -> str:
     return f"Local\\{identity.app_id}-quit"  # glossary: ok
 
 
-class QuitSignal:  # pragma: no cover (real Win32)
-    """A named event: the tray owns it and checks it each tick; `--quit` sets it."""
+def quit_signal_path(identity: branding.Identity) -> Path:
+    """The Linux stand-in for the quit event: the file `--quit` writes and the
+    running tray checks each tick."""
+    from tallyport.platform.linux import state_dir
+
+    return state_dir(identity) / "quit.signal"
+
+
+class QuitSignal:  # pragma: no cover (real Win32; the Linux file path is tested)
+    """The quit signal: a named event on Windows, a file on Linux. The tray owns it
+    (create=True) and checks it each tick; `--quit` opens it (create=False) and sets
+    it, and the file form needs no event loop because the tray polls it."""
 
     def __init__(self, identity: branding.Identity, *, create: bool) -> None:
         self._handle: Any = None
+        self._path = quit_signal_path(identity)
         if sys.platform != "win32":
+            if create:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                self._path.unlink(missing_ok=True)  # a stale signal from an old run
             return
         import win32event
 
@@ -132,6 +149,10 @@ class QuitSignal:  # pragma: no cover (real Win32)
             self._handle = None
 
     def set(self) -> bool:
+        if sys.platform != "win32":
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.write_text("quit\n")
+            return True
         if self._handle is None:
             return False
         import win32event
@@ -140,6 +161,8 @@ class QuitSignal:  # pragma: no cover (real Win32)
         return True
 
     def is_set(self) -> bool:
+        if sys.platform != "win32":
+            return self._path.exists()
         if self._handle is None:
             return False
         import win32event
@@ -157,13 +180,18 @@ def tray_command() -> str:
 
 class RunKeyStartup:  # pragma: no cover (real registry; hands-on check)
     """Start with Windows (F15) as a per-user Run value named after the app ID, the
-    same value the installer's "start automatically" option writes (lane H)."""
+    same value the installer's "start automatically" option writes (lane H). On
+    Linux a no-op: the systemd user timer (lane D) is enabled when it is registered,
+    so there is no separate startup switch to keep in sync."""
 
     def __init__(self, identity: branding.Identity, command: str | None = None) -> None:
         self.name = identity.app_id
         self.command = command or tray_command()
+        self._linux = sys.platform != "win32"
 
     def enabled(self) -> bool:
+        if self._linux:
+            return False
         import winreg
 
         try:
@@ -174,6 +202,9 @@ class RunKeyStartup:  # pragma: no cover (real registry; hands-on check)
             return False
 
     def set(self, enabled: bool) -> None:
+        if self._linux:
+            log.info("startup switch is a no-op on Linux: the systemd timer covers it")
+            return
         import winreg
 
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
