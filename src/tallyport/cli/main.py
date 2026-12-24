@@ -72,9 +72,9 @@ def _usage(ident: Identity) -> str:
 
 
 def _default_store(ident: Identity) -> SecretStore:
-    from tallyport.secrets.wincred import WinCredStore  # Windows-only import, kept late
+    from tallyport.platform import make_secret_store  # platform import, kept late
 
-    return WinCredStore(ident)
+    return make_secret_store(ident)
 
 
 def main(

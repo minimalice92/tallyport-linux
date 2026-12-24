@@ -31,7 +31,7 @@ from typing import Any, Final, Protocol
 
 from tallyport.branding import Identity
 from tallyport.contracts.platform import Schedule
-from tallyport.platform import task_xml
+from tallyport.platform import SchedulerError, task_xml
 
 log = logging.getLogger(__name__)
 
@@ -83,10 +83,6 @@ def current_user() -> str:
     user = os.environ.get("USERNAME") or os.getlogin()
     domain = os.environ.get("USERDOMAIN")
     return f"{domain}\\{user}" if domain else user
-
-
-class SchedulerError(Exception):
-    """schtasks failed. The message carries its exit code and output, never secrets."""
 
 
 class TaskScheduler:

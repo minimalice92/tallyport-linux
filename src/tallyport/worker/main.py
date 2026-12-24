@@ -59,11 +59,11 @@ from tallyport.contracts.worker import (
     Trigger,
     WorkerStatus,
 )
-from tallyport.platform.windows import (
-    FileLock,
+from tallyport.platform import (
     SchedulerError,
-    TaskScheduler,
-    WindowsMutex,
+    make_file_lock,
+    make_scheduler,
+    make_sync_mutex,
     process_started_at,
     sync_lock_path,
 )
@@ -226,15 +226,15 @@ class Env:
 
     identity: branding.Identity = field(default_factory=branding.identity)
     local_appdata: str | None = None
-    mutex: Callable[[str], NamedMutex] = WindowsMutex
-    db_lock: Callable[[Path], NamedMutex] = FileLock
+    mutex: Callable[[branding.Identity], NamedMutex] = make_sync_mutex
+    db_lock: Callable[[Path], NamedMutex] = make_file_lock
     sleep: Callable[[float], None] = time.sleep
     now: Callable[[], dt.datetime] = lambda: dt.datetime.now().astimezone()
     rng: random.Random = field(default_factory=random.SystemRandom)
     open_browser: Callable[[str], None] = _open_browser
     progress_ticker: bool = True
     clock: Callable[[], float] = time.monotonic
-    scheduler: Callable[[branding.Identity], Scheduler] = TaskScheduler
+    scheduler: Callable[[branding.Identity], Scheduler] = make_scheduler
     worker_path: Callable[[], str | None] = _frozen_worker_path
 
 
@@ -248,7 +248,7 @@ class _Locks:
     """The sync mutex plus the database lock, both or neither."""
 
     def __init__(self, env: Env) -> None:
-        self._mutex = env.mutex(env.identity.mutex_sync)
+        self._mutex = env.mutex(env.identity)
         self._file = env.db_lock(sync_lock_path(env.identity, env.local_appdata))
 
     def acquire(self, timeout_s: float) -> bool:
