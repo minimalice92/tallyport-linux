@@ -67,7 +67,7 @@ def _usage(ident: Identity) -> str:
         f"usage: {prog} {{mcp,mcp-http,tray,query,describe,views}} ...\n"
         "  mcp                  serve the read-only MCP server over stdio\n"
         "  mcp-http             serve it over Streamable HTTP until stopped (the tray runs this)\n"
-        "  tray                 the Linux tray presence: SNI icon, dashboard on click\n"
+        "  tray                 the Linux tray presence: icon, dashboard on click, menu with Quit\n"
         '  query "SQL"          read-only SQL over the views (see query --help)\n'
         "  describe [NAME]      what a view and its columns mean\n"
         "  views                list the views\n"
@@ -87,8 +87,9 @@ def _run_tray(
 ) -> int:
     """The Linux tray presence: the MCP HTTP child plus an SNI tray icon.
 
-    The icon opens the dashboard on click; Ctrl+C, the quit signal file or the
-    `stop` event end it. Windows keeps the wx tray (tallyport.ui): no SNI there.
+    The icon opens the dashboard on click; the context menu's Quit item ends
+    the tray, as do Ctrl+C, the quit signal file and the `stop` event.
+    Windows keeps the wx tray (tallyport.ui): no SNI there.
     """
     if sys.platform != "linux":
         err.write("tray is Linux-only: on Windows the tray is the wx app (the ui module)\n")
@@ -120,7 +121,7 @@ def _run_tray(
 
         webbrowser.open(f"http://127.0.0.1:{port}/")
 
-    app = TrayApp(ident, bus=bus, on_activate=open_dashboard)
+    app = TrayApp(ident, bus=bus, on_activate=open_dashboard, on_quit=stop_event.set)
 
     def watch() -> None:
         """Mirror the child into the icon: Active/Passive and the dashboard URL."""

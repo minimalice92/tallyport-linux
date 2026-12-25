@@ -6,6 +6,8 @@ is a pure-Python SNI item (jeepney over the session bus) that opens the web
 dashboard on click. The item owns `org.kde.StatusNotifierItem-<pid>-<instance>`,
 exports the spec's properties at `/StatusNotifierItem` (the interface KDE's own
 KStatusNotifierItem uses) and registers with `org.kde.StatusNotifierWatcher`.
+Right-clicking the icon shows a com.canonical.dbusmenu context menu (Open
+Dashboard, Quit) exported at `/StatusNotifierItem/menu`.
 
 Rule 14: every D-Bus call lives in `JeepneyBus`, behind the `TrayBus` seam; the
 item logic (`TrayApp`, the icons) is pure Python and tested with a fake bus in
@@ -36,6 +38,16 @@ PEER_INTERFACE: Final = "org.freedesktop.DBus.Peer"
 INTROSPECT_INTERFACE: Final = "org.freedesktop.DBus.Introspectable"
 
 CATEGORY: Final = "ApplicationStatus"
+
+# The context menu: one com.canonical.dbusmenu object, pointed at by the item's
+# Menu property. The menu is static, so the revision never changes after start.
+MENU_INTERFACE: Final = "com.canonical.dbusmenu"
+MENU_PATH: Final = "/StatusNotifierItem/menu"
+MENU_REVISION: Final = 1
+MENU_ROOT_ID: Final = 0  # the hosts convention: the root item is 0
+_MENU_OPEN_ID: Final = 1
+_MENU_SEP_ID: Final = 2
+_MENU_QUIT_ID: Final = 3
 
 
 class TrayError(Exception):
@@ -204,6 +216,104 @@ def _signal_props_bytes(
     return iface_buf + vals_buf + inv_buf
 
 
+# The dbusmenu wire formats: a GetLayout reply is (uia{sv}av) — an array of
+# variants whose values are node structs — and GetGroupProperties returns
+# a(ia{sv}). jeepney's Variant cannot serialise struct-valued variants, so the
+# menu bytes are built here, the same way the ToolTip variant is. The spec
+# aligns every struct and dict entry to 8, whatever their contents align to.
+
+MENU_NODE_SIG: Final = "(ia{sv}av)"
+
+
+def _menu_props(props: dict) -> dict[str, tuple[str, object]]:
+    """Plain property values to (signature, value) pairs; bool before int."""
+    out: dict[str, tuple[str, object]] = {}
+    for name, value in props.items():
+        if isinstance(value, bool):
+            out[name] = ("b", value)
+        elif isinstance(value, int):
+            out[name] = ("i", value)
+        else:
+            out[name] = ("s", str(value))
+    return out
+
+
+def _variants_bytes(variants: list, pos: int, endianness, fds=None) -> bytes:
+    """An av of menu nodes: each element is a variant wrapping a node struct.
+
+    Elements are serialised at their absolute positions: the array data start
+    may be only 4-aligned, and each node struct must land on an 8-boundary.
+    """
+    from jeepney.low_level import padding, simple_types
+
+    pad = padding(pos, 4)
+    data = bytearray()
+    cur = pos + pad + 4
+    for node in variants:
+        sig_buf = simple_types["g"].serialise(MENU_NODE_SIG, cur, endianness, fds=fds)
+        node_buf = _node_bytes(node, cur + len(sig_buf), endianness, fds=fds)
+        data += sig_buf + node_buf
+        cur += len(sig_buf) + len(node_buf)
+    return (
+        b"\0" * pad
+        + simple_types["u"].serialise(len(data), pos + pad, endianness, fds=fds)
+        + bytes(data)
+    )
+
+
+def _node_bytes(node: tuple, pos: int, endianness, fds=None) -> bytes:
+    """One menu node: (id, plain properties, child nodes); structs align to 8."""
+    from jeepney.low_level import padding, simple_types
+
+    node_id, props, children = node
+    pad = padding(pos, 8)
+    cur = pos + pad
+    id_buf = simple_types["i"].serialise(node_id, cur, endianness, fds=fds)
+    cur += len(id_buf)
+    props_buf = _props_bytes(_menu_props(props), cur, endianness, fds=fds)
+    cur += len(props_buf)
+    return b"\0" * pad + id_buf + props_buf + _variants_bytes(children, cur, endianness, fds=fds)
+
+
+def _layout_bytes(layout: tuple, pos: int, endianness, fds=None) -> bytes:
+    """A GetLayout reply body: revision then the root node, for u(ia{sv}av)."""
+    from jeepney.low_level import padding, simple_types
+
+    revision, root = layout
+    pad = padding(pos, 8)  # the outer struct aligns to 8
+    rev_buf = simple_types["u"].serialise(revision, pos + pad, endianness, fds=fds)
+    return b"\0" * pad + rev_buf + _node_bytes(root, pos + pad + len(rev_buf), endianness, fds=fds)
+
+
+def _group_props_bytes(entries: list, pos: int, endianness, fds=None) -> bytes:
+    """A GetGroupProperties reply body: one (id, plain properties) struct per item.
+
+    The spec's array length excludes the padding after the length prefix (and
+    any after the last element), so only between-entry padding is counted.
+    """
+    from jeepney.low_level import padding, simple_types
+
+    pad = padding(pos, 4)
+    stream = bytearray()  # everything the parser reads after the length prefix
+    counted = bytearray()  # what the length counts: elements plus between-entry padding
+    cur = pos + pad + 4
+    for index, (item_id, props) in enumerate(entries):
+        epad = padding(cur, 8)  # each entry is a struct: align to 8
+        stream += b"\0" * epad
+        if index:
+            counted += b"\0" * epad
+        id_buf = simple_types["i"].serialise(item_id, cur + epad, endianness, fds=fds)
+        props_buf = _props_bytes(_menu_props(props), cur + epad + len(id_buf), endianness, fds=fds)
+        stream += id_buf + props_buf
+        counted += id_buf + props_buf
+        cur += epad + len(id_buf) + len(props_buf)
+    return (
+        b"\0" * pad
+        + simple_types["u"].serialise(len(counted), pos + pad, endianness, fds=fds)
+        + bytes(stream)
+    )
+
+
 def _wire_message(
     msg_type: int,
     signature: str,
@@ -217,8 +327,9 @@ def _wire_message(
     """A Message whose variant body serialises correctly (jeepney's Variant can't).
 
     `signature` is "v" (payload: one variant), "a{sv}" (payload: a dict of
-    variants) or "sa{sv}as" (payload: interface, dict, invalidated names);
-    everything else goes through the normal jeepney builders.
+    variants), "(uia{sv}av)" (a GetLayout reply), "a(ia{sv})" (a
+    GetGroupProperties reply) or "sa{sv}as" (PropertiesChanged); everything
+    else goes through the normal jeepney builders.
     """
     from jeepney import HeaderFields, Message
     from jeepney.low_level import padding
@@ -245,6 +356,10 @@ def _wire_message(
                 body_buf = _variant_bytes(payload, 0, endian, fds=fds)
             elif signature == "a{sv}":
                 body_buf = _props_bytes(payload, 0, endian, fds=fds)
+            elif signature == "u(ia{sv}av)":
+                body_buf = _layout_bytes(payload, 0, endian, fds=fds)
+            elif signature == "a(ia{sv})":
+                body_buf = _group_props_bytes(payload, 0, endian, fds=fds)
             else:
                 body_buf = _signal_props_bytes(payload, 0, endian, fds=fds)
             self.header.body_length = len(body_buf)
@@ -336,13 +451,14 @@ class JeepneyBus:
             fields = msg.header.fields
             if msg.header.message_type is not MessageType.method_call:
                 continue
-            if fields.get(HeaderFields.path) != ITEM_PATH:
+            path = fields.get(HeaderFields.path, "")
+            if path not in (ITEM_PATH, MENU_PATH):
                 continue
             try:
                 args = unwrap_msg(msg) if msg.body else ()
                 incoming = Incoming(
                     sender=fields.get(HeaderFields.sender, "") or "",
-                    path=ITEM_PATH,
+                    path=path,
                     interface=fields.get(HeaderFields.interface, "") or "",
                     member=fields.get(HeaderFields.member, "") or "",
                     args=tuple(args),
@@ -354,9 +470,9 @@ class JeepneyBus:
                         self._conn.send(
                             _wire_message(MessageType.method_return, "v", body[0], reply_to=msg)
                         )
-                    elif sig == "a{sv}":
+                    elif sig in ("a{sv}", "u(ia{sv}av)", "a(ia{sv})"):
                         self._conn.send(
-                            _wire_message(MessageType.method_return, "a{sv}", body, reply_to=msg)
+                            _wire_message(MessageType.method_return, sig, body, reply_to=msg)
                         )
                     else:
                         self._conn.send(new_method_return(msg, sig, body))
@@ -411,6 +527,7 @@ INTROSPECTION_XML: Final = f"""<!DOCTYPE node PUBLIC
     <property name="Status" type="s" access="read"/>
     <property name="IconPixmap" type="a(iiay)" access="read"/>
     <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
+    <property name="Menu" type="o" access="read"/>
     <property name="ItemIsMenu" type="b" access="read"/>
     <method name="Activate">
       <arg name="x" type="i" direction="in"/>
@@ -428,6 +545,60 @@ INTROSPECTION_XML: Final = f"""<!DOCTYPE node PUBLIC
       <arg name="delta" type="i" direction="in"/>
       <arg name="orientation" type="s" direction="in"/>
     </method>
+  </interface>
+  <node name="menu"/>
+</node>
+"""
+
+MENU_INTROSPECTION_XML: Final = f"""<!DOCTYPE node PUBLIC
+ "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="{MENU_INTERFACE}">
+    <method name="AboutToShow">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="needs_update" type="b" direction="out"/>
+    </method>
+    <method name="Event">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="event_id" type="s" direction="in"/>
+      <arg name="data" type="v" direction="in"/>
+      <arg name="timestamp" type="u" direction="in"/>
+    </method>
+    <method name="EventGroup">
+      <arg name="events" type="a(iva{{sv}}u)" direction="in"/>
+    </method>
+    <method name="GetLayout">
+      <arg name="parent_id" type="i" direction="in"/>
+      <arg name="recursion_depth" type="i" direction="in"/>
+      <arg name="property_names" type="as" direction="in"/>
+      <arg name="revision" type="u" direction="out"/>
+      <arg name="layout" type="(ia{{sv}}av)" direction="out"/>
+    </method>
+    <method name="GetGroupProperties">
+      <arg name="ids" type="ai" direction="in"/>
+      <arg name="property_names" type="as" direction="in"/>
+      <arg name="properties" type="a(ia{{sv}})" direction="out"/>
+    </method>
+    <method name="Open">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="recursive" type="b" direction="in"/>
+    </method>
+    <method name="Close">
+      <arg name="id" type="i" direction="in"/>
+    </method>
+    <signal name="ItemsPropertiesUpdated">
+      <arg name="id" type="i"/>
+      <arg name="properties_changed" type="a{{sv}}"/>
+      <arg name="properties_invalidated" type="as"/>
+    </signal>
+    <signal name="LayoutUpdated">
+      <arg name="hint" type="s"/>
+    </signal>
+    <signal name="ItemActivationRequested">
+      <arg name="id" type="i"/>
+      <arg name="timestamp" type="u"/>
+    </signal>
   </interface>
 </node>
 """
@@ -449,6 +620,7 @@ class TrayApp:
         bus: TrayBus,
         on_activate: Callable[[], None] | None = None,
         on_secondary: Callable[[], None] | None = None,
+        on_quit: Callable[[], None] | None = None,
         pid: int | None = None,
         instance: int = 0,
         pixmaps: tuple[Pixmap, ...] | None = None,
@@ -458,6 +630,7 @@ class TrayApp:
         self.name = item_bus_name(pid, instance)
         self.on_activate = on_activate or (lambda: None)
         self.on_secondary = on_secondary or self.on_activate
+        self.on_quit = on_quit or (lambda: None)
         self.pixmaps = tuple(pixmaps) if pixmaps is not None else draw_tray_icons()
         self.title = ident.display_name
         self.status = "Active"
@@ -479,6 +652,7 @@ class TrayApp:
                 self.tooltip_title,
                 self.tooltip_text,
             ),
+            "Menu": MENU_PATH,
             "ItemIsMenu": False,
         }
 
@@ -488,6 +662,8 @@ class TrayApp:
             return ("a(iiay)", value)
         if name == "ToolTip":
             return ("(sa(iiay)ss)", value)
+        if name == "Menu":
+            return ("o", value)
         if isinstance(value, bool):
             return ("b", value)
         return ("s", value)
@@ -542,9 +718,50 @@ class TrayApp:
                     time.sleep(delay_s)
         raise TrayError(f"no StatusNotifierWatcher responded: {last}")
 
+    # --- the context menu -------------------------------------------------------------------
+    def menu_layout(self) -> tuple:
+        """The menu as (revision, root node): Open dashboard, a separator, Quit."""
+        children = [
+            (_MENU_OPEN_ID, {"label": "Open Dashboard"}, []),
+            (_MENU_SEP_ID, {"type": "separator"}, []),
+            (_MENU_QUIT_ID, {"label": "Quit"}, []),
+        ]
+        root = (MENU_ROOT_ID, {"children-display": "submenu"}, children)
+        return (MENU_REVISION, root)
+
+    def _menu_clicked(self, item_id: int) -> None:
+        if item_id == _MENU_OPEN_ID:
+            self.on_activate()
+        elif item_id == _MENU_QUIT_ID:
+            self.on_quit()
+
+    def _handle_menu_call(self, msg: Incoming) -> Reply | None:
+        """Answer one com.canonical.dbusmenu call; the menu never changes while open."""
+        if msg.member == "AboutToShow":
+            return ("b", (False,))
+        if msg.member == "GetLayout":
+            return ("u(ia{sv}av)", self.menu_layout())
+        if msg.member == "GetGroupProperties":
+            ids = msg.args[0] if msg.args else ()
+            return ("a(ia{sv})", [(item_id, {"children-display": "submenu"}) for item_id in ids])
+        if msg.member == "Event":
+            item_id, event_id = (*msg.args, 0, "")[:2]
+            if event_id == "clicked":
+                self._menu_clicked(int(item_id))
+            return ("", ())
+        if msg.member == "EventGroup":
+            for event in msg.args[0] if msg.args else ():
+                item_id, event_id = event[0], event[1]
+                if event_id == "clicked":
+                    self._menu_clicked(int(item_id))
+            return ("", ())
+        return ("", ())  # Open/Close: there are no submenus to open or close
+
     # --- incoming calls -------------------------------------------------------------------
     def handle_call(self, msg: Incoming) -> Reply | None:
         """Answer one incoming method call; None means no reply (a signal)."""
+        if msg.path == MENU_PATH and msg.interface == MENU_INTERFACE:
+            return self._handle_menu_call(msg)
         if msg.interface == PROPERTIES_INTERFACE:
             if msg.member == "Get":
                 iface, prop = (*msg.args, "", "")[:2]
@@ -562,11 +779,12 @@ class TrayApp:
                 self.on_secondary()
                 return ("", ())
             if msg.member in _SCROLL or msg.member == "ContextMenu":
-                return ("", ())  # no menu exported: nothing to show or scroll
+                return ("", ())  # the host shows the Menu object; nothing to answer
         if msg.interface == PEER_INTERFACE and msg.member == "Ping":
             return ("", ())
         if msg.interface == INTROSPECT_INTERFACE and msg.member == "Introspect":
-            return ("s", (INTROSPECTION_XML,))
+            xml = MENU_INTROSPECTION_XML if msg.path == MENU_PATH else INTROSPECTION_XML
+            return ("s", (xml,))
         return ("", ())
 
     def run(self, stop: threading.Event) -> None:

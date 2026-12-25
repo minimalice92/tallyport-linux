@@ -67,6 +67,12 @@ def _call(member: str, interface: str = sni.ITEM_INTERFACE, args: tuple = (10, 1
     )
 
 
+def _menu_call(member: str, args: tuple = ()) -> sni.Incoming:
+    return sni.Incoming(
+        sender=":1.42", path=sni.MENU_PATH, interface=sni.MENU_INTERFACE, member=member, args=args
+    )
+
+
 def test_the_jeepney_bus_implements_the_seam() -> None:
     assert isinstance(FakeBus(), sni.TrayBus)
     for method in ("open", "request_name", "call", "emit_props", "run", "close"):
@@ -131,6 +137,7 @@ def test_properties_match_the_spec() -> None:
     assert props["Id"] == "acme"
     assert props["Title"] == "Acme"
     assert props["Status"] == "Active"
+    assert props["Menu"] == sni.MENU_PATH
     assert props["ItemIsMenu"] is False
     pixmaps = props["IconPixmap"]
     assert [p[0] for p in pixmaps] == [22, 32]
@@ -153,6 +160,91 @@ def test_activate_fires_the_callback() -> None:
     bus.incoming.append(_call("SecondaryActivate"))
     app.run(stop)
     assert fired == ["activate", "secondary"]
+
+
+def test_menu_property_is_an_object_path_variant() -> None:
+    app = sni.TrayApp(IDENT, bus=FakeBus())
+    reply = app.handle_call(_call("GetAll", sni.PROPERTIES_INTERFACE, (sni.ITEM_INTERFACE,)))
+    assert reply[1]["Menu"] == ("o", sni.MENU_PATH)
+    reply = app.handle_call(_call("Get", sni.PROPERTIES_INTERFACE, (sni.ITEM_INTERFACE, "Menu")))
+    assert reply == ("v", (("o", sni.MENU_PATH),))
+
+
+def test_menu_layout_lists_dashboard_separator_quit() -> None:
+    revision, root = sni.TrayApp(IDENT, bus=FakeBus()).menu_layout()
+    assert revision == sni.MENU_REVISION
+    root_id, root_props, children = root
+    assert root_id == sni.MENU_ROOT_ID
+    assert root_props == {"children-display": "submenu"}
+    assert [(c[0], c[1]) for c in children] == [
+        (1, {"label": "Open Dashboard"}),
+        (2, {"type": "separator"}),
+        (3, {"label": "Quit"}),
+    ]
+
+
+def test_menu_calls_answer_the_host() -> None:
+    app = sni.TrayApp(IDENT, bus=FakeBus())
+    assert app.handle_call(_menu_call("AboutToShow", (1,))) == ("b", (False,))
+    reply = app.handle_call(_menu_call("GetLayout", (0, -1, [])))
+    assert reply == ("u(ia{sv}av)", app.menu_layout())
+    reply = app.handle_call(_menu_call("GetGroupProperties", ([1], ["children-display"])))
+    assert reply == ("a(ia{sv})", [(1, {"children-display": "submenu"})])
+    assert app.handle_call(_menu_call("Open", (2, True))) == ("", ())
+    assert app.handle_call(_menu_call("Close", (2,))) == ("", ())
+
+
+def test_menu_events_fire_the_callbacks() -> None:
+    fired: list[str] = []
+    stop = threading.Event()
+    bus = FakeBus()
+    app = sni.TrayApp(
+        IDENT,
+        bus=bus,
+        on_activate=lambda: (fired.append("open"), stop.set()),
+        on_quit=lambda: fired.append("quit"),
+    )
+    bus.incoming.append(_menu_call("Event", (1, "clicked", None, 0)))
+    bus.incoming.append(_menu_call("Event", (2, "clicked", None, 0)))  # separator: nothing
+    bus.incoming.append(_menu_call("Event", (99, "clicked", None, 0)))  # unknown: ignored
+    bus.incoming.append(_menu_call("EventGroup", ([(3, "clicked", None, 0)],)))
+    app.run(stop)
+    assert fired == ["open", "quit"]
+
+
+def test_menu_non_click_events_do_nothing() -> None:
+    fired: list[str] = []
+    app = sni.TrayApp(
+        IDENT,
+        bus=FakeBus(),
+        on_activate=lambda: fired.append("open"),
+        on_quit=lambda: fired.append("quit"),
+    )
+    assert app.handle_call(_menu_call("Event", (2, "hovered", None, 0))) == ("", ())
+    assert fired == []
+
+
+def test_menu_introspection_describes_dbusmenu() -> None:
+    app = sni.TrayApp(IDENT, bus=FakeBus())
+    menu_introspect = sni.Incoming(
+        sender=":1.42",
+        path=sni.MENU_PATH,
+        interface=sni.INTROSPECT_INTERFACE,
+        member="Introspect",
+        args=(),
+    )
+    menu_xml = app.handle_call(menu_introspect)[1][0]
+    assert sni.MENU_INTERFACE in menu_xml and "GetLayout" in menu_xml
+    item_introspect = sni.Incoming(
+        sender=":1.42",
+        path=sni.ITEM_PATH,
+        interface=sni.INTROSPECT_INTERFACE,
+        member="Introspect",
+        args=(),
+    )
+    item_xml = app.handle_call(item_introspect)[1][0]
+    assert '<node name="menu"/>' in item_xml
+    assert 'name="Menu" type="o"' in item_xml
 
 
 def test_properties_get_and_get_all_replies() -> None:
@@ -233,4 +325,38 @@ def test_tooltip_variant_encodes_and_decodes_through_jeepney() -> None:
     value, end = parse_signature(list("((sa(iiay)ss))")).parse_data(blob, pos, Endianness.little)
     assert sig == "(sa(iiay)ss)"
     assert value == (tooltip,)
+    assert end == len(blob)
+
+
+def test_menu_layout_bytes_round_trip_through_jeepney() -> None:
+    """The u(ia{sv}av) layout parses back through jeepney's own parser."""
+    pytest.importorskip("jeepney")
+    from jeepney.low_level import Endianness, parse_signature
+
+    layout = sni.TrayApp(IDENT, bus=FakeBus()).menu_layout()
+    blob = sni._layout_bytes(layout, 0, Endianness.little)
+    revision = int.from_bytes(blob[0:4], "little")  # the leading UINT32
+    root, end = parse_signature(list("(ia{sv}av)")).parse_data(blob, 8, Endianness.little)
+    assert revision == sni.MENU_REVISION
+    assert root[0] == sni.MENU_ROOT_ID
+    assert root[1]["children-display"] == ("s", "submenu")
+    items = {child[1][0]: child[1][1] for child in root[2]}
+    assert items[1]["label"] == ("s", "Open Dashboard")
+    assert items[2]["type"] == ("s", "separator")
+    assert items[3]["label"] == ("s", "Quit")
+    assert end == len(blob)
+
+
+def test_group_props_bytes_parse_through_jeepney() -> None:
+    """The a(ia{sv}) GetGroupProperties reply parses back, too."""
+    pytest.importorskip("jeepney")
+    from jeepney.low_level import Endianness, parse_signature
+
+    entries = [(1, {"children-display": "submenu"}), (2, {"label": "Open Dashboard"})]
+    blob = sni._group_props_bytes(entries, 0, Endianness.little)
+    parsed, end = parse_signature(list("a(ia{sv})")).parse_data(blob, 0, Endianness.little)
+    assert parsed == [
+        (1, {"children-display": ("s", "submenu")}),
+        (2, {"label": ("s", "Open Dashboard")}),
+    ]
     assert end == len(blob)
