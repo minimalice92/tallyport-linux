@@ -13,6 +13,17 @@ py -3.14 -m venv .venv
 
 Sandbox keys come from the user environment variables `PLAID_CLIENT_ID` and `PLAID_SECRET` until M2 moves them into Windows Credential Manager. Use the **Sandbox** secret from the Plaid Dashboard's Keys page. Never put keys in a file, a command line or a chat.
 
+## Linux
+
+The port runs on Linux with Python 3.14. The lock is platform-aware (wxPython and pywin32 are Windows-only pins, secretstorage is Linux-only), so setup is the same command:
+
+```bash
+python3.14 -m venv .venv
+.venv/bin/python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
+```
+
+Run the tray from a checkout with `PYTHONPATH=src .venv/bin/python -m tallyport.cli tray`; `autostart enable|disable` manages the login entry. Linux CI (`.github/workflows/linux.yml`) runs ruff and pytest on pushes to `master` and `bionic/**`; mypy, licenses and the packaging lanes stay on the Windows runner. The user-facing guide is [Linux](linux.md).
+
 ## Checks (the same as CI)
 
 ```powershell

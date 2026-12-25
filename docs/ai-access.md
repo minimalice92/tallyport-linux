@@ -99,6 +99,10 @@ process, which the tray starts and stops).
    ask whether to allow `tallyport-cli.exe` through the firewall: allow it on private
    networks only.
 
+On **Linux** the tray runs the same HTTP server on 127.0.0.1 (the tooltip shows the
+URL, no firewall prompt), and stdio apps launch
+`PYTHONPATH=src .venv/bin/python -m tallyport.cli mcp`. See [Linux](linux.md).
+
 ### Any other MCP app
 
 - **Apps that start a program (stdio):** command `<install folder>\tallyport-cli.exe`,

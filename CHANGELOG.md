@@ -6,6 +6,7 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
+- **Linux:** the port's platform seams — a StatusNotifierItem tray with a dbusmenu context menu (Open Dashboard, Quit), the localhost dashboard, XDG data and config paths, Secret Service secrets, systemd user timers for sync — plus `tallyport autostart enable|disable` for the login entry and a Linux guide ([docs/linux.md](docs/linux.md)). wxPython is now a Windows-only pin, so the locked requirements install unchanged on both platforms.
 - **Release workflow:** the release job reads the title and notes of the annotated tag through the API. `gh release create --notes-from-tag` refuses `--repo`, and the job has no checkout, so 0.9.1's publish step failed and the release was published by hand from that run's verified artifacts and attestations.
 - **README:** the status note links to the 0.9 beta.
 

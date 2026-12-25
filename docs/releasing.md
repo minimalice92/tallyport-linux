@@ -18,6 +18,8 @@ For maintainers. A release is built only by CI from a tag on the main repository
 
 The installer's name must keep matching `*setup*.exe`: the in-app update check looks for that asset.
 
+Linux has no release artifact yet: the port runs from source (see [Linux](linux.md)). When Linux packaging lands, add its assets and checksums to this table; until then, tag notes should say the installer is Windows-only.
+
 ## Before tagging
 
 - [ ] Every milestone in scope is accepted, and the scheduled review for this point (R7 before 1.0) has no open critical finding.

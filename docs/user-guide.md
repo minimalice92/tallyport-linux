@@ -9,6 +9,8 @@ italics, inline code, code blocks and links inside them (no tables or images). -
 
 Tallyport keeps an encrypted copy of your bank data on this PC and brings it up to date on its own. This guide is also in the app: right-click the tray icon and choose **Help**.
 
+On **Linux** the tray is a StatusNotifierItem icon: **click** it to open the dashboard in your browser, **right-click** it for Open Dashboard and Quit, and the tooltip shows the status and the dashboard URL. The dashboard is the read-only control panel; the window and tray colours below describe the Windows app. See [Linux](linux.md).
+
 ## How to use
 
 Tallyport lives in the tray, next to the clock. If you don't see it, click the small arrow there to show hidden icons, and drag the icon out to keep it visible.

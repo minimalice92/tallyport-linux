@@ -19,6 +19,8 @@ What Tallyport protects, how, and what it cannot protect against. The goal: a st
 | Logs | `%LOCALAPPDATA%\tallyport\logs` | Scrubbed: no keys, tokens, account numbers, amounts or transaction text |
 | Settings | Inside the encrypted database | No secrets |
 
+On Linux the same targets live in the **Secret Service** (GNOME Keyring, KeePassXC) instead of Credential Manager — `tallyport/db-key`, `tallyport/client-id`, `tallyport/secret/<environment>`, `tallyport/item/<id>` and `tallyport/mcp-http-token` — protected by your session's keyring: unlocked at login, readable only by your user. Data and logs follow XDG paths (`~/.local/share/tallyport`); backups keep the same passphrase encryption.
+
 No secret is ever written to a plain file, the registry, a command line, an environment variable or a log. The installer's Plaid keys page hands the keys straight to the Windows credential API.
 
 ## Threats and controls

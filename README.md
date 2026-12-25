@@ -2,11 +2,11 @@
 <div align="center">
   <p><img src="assets/icons/tallyport.svg" alt="Tallyport logo" width="96" height="96"></p>
   <h1>Tallyport</h1>
-  <p><strong>An encrypted copy of your bank data, kept current on your own Windows PC.</strong></p>
+  <p><strong>An encrypted copy of your bank data, kept current on your own Windows PC or Linux desktop.</strong></p>
 </div>
 
 > [!NOTE]
-> **Beta.** Tallyport 0.9 is out for testing: **[download the latest release](https://github.com/minimalice92/tallyport/releases/latest)** (`tallyport-0.9.1-setup.exe`, Windows 10 and 11). It's unsigned for now, so Windows SmartScreen will warn: choose *More info → Run anyway*. Version 1.0 follows after a month of real-bank use.
+> **Beta.** Tallyport 0.9 is out for testing: **[download the latest release](https://github.com/minimalice92/tallyport/releases/latest)** (`tallyport-0.9.1-setup.exe`, Windows 10 and 11). It's unsigned for now, so Windows SmartScreen will warn: choose *More info → Run anyway*. Version 1.0 follows after a month of real-bank use. On **Linux**, run it from a source checkout: see the [Linux guide](docs/linux.md).
 
 Tallyport is a small Windows tray app that keeps an encrypted copy of your bank data on your own PC, kept current through [Plaid](https://plaid.com) with your own free Plaid account. It syncs transactions, balances, credit card and loan details, investments and recurring charges on a schedule, and lets a spreadsheet, a script or an AI app read them without ever touching your bank or Plaid.
 
@@ -22,6 +22,7 @@ Tallyport is a fork of [mbafford/plaid-sync](https://github.com/mbafford/plaid-s
 ## What you need
 
 - Windows 10 22H2 or Windows 11, Home or Pro, 64-bit. No administrator rights are needed.
+- Or **Linux**: Python 3.14, a desktop with a StatusNotifierItem tray (GNOME with AppIndicator, KDE, Xfce), and a Secret Service keyring unlocked at login. No installer yet — see the [Linux guide](docs/linux.md).
 - A free Plaid account with the Trial plan. Setting it up takes about ten minutes plus Plaid's approval, which is usually automatic. See [Set up Plaid](docs/plaid-setup.md).
 - Banks in the United States or Canada (Plaid's Trial supports only those).
 
@@ -46,6 +47,19 @@ Tallyport shows "Bank connections used: n of 10" and asks you to confirm before 
 4. Finish with **Launch Tallyport** ticked.
 
 Tallyport installs for your Windows user only, into `%LOCALAPPDATA%\Programs\tallyport`, and keeps its data in `%LOCALAPPDATA%\tallyport`. Each Windows user on the PC has their own copy and data.
+
+## Linux
+
+Linux runs from a source checkout — there is no installer artifact yet:
+
+```bash
+git clone https://github.com/minimalice92/tallyport && cd tallyport
+python3.14 -m venv .venv
+.venv/bin/python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
+PYTHONPATH=src .venv/bin/python -m tallyport.cli tray
+```
+
+The tray icon opens the localhost dashboard on click and has a Quit item in its right-click menu; `tallyport autostart enable` starts it at login. Syncing uses systemd user timers at the same times as Windows. The full guide — setup, secrets, scheduling, paths — is [docs/linux.md](docs/linux.md).
 
 ## First run and your first bank
 
@@ -92,7 +106,7 @@ You can also revoke Tallyport's access to any bank at [my.plaid.com](https://my.
 
 ## More documentation
 
-- [Set up Plaid](docs/plaid-setup.md) · [User guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md) · [Security](docs/security.md)
+- [Set up Plaid](docs/plaid-setup.md) · [User guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md) · [Security](docs/security.md) · [Linux](docs/linux.md)
 - [Integration guide](docs/integration.md) · [Schema reference](docs/schema.md) · [AI access](docs/ai-access.md)
 - For contributors: [Development](docs/development.md) · [Architecture](docs/architecture.md) · [Adding a product](docs/adding-a-product.md) · [Connection providers](docs/providers.md) · [Releasing](docs/releasing.md) · [Decisions](docs/decisions/README.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 

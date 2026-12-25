@@ -22,6 +22,21 @@ The tray and the worker talk through files and exit codes, not sockets:
 - Cancel: the tray writes `cancel.request` (`CancelRequest`). The worker checks for it between pages and steps, then rolls back only the bank in flight.
 - One sync at a time: the named mutex `Identity.mutex_sync` plus the database lock.
 
+## Linux seams
+
+The same seams, implemented for Linux behind `contracts/platform.py`:
+
+| Seam | Windows | Linux |
+| --- | --- | --- |
+| Secrets | Windows Credential Manager (`secrets/wincred.py`) | Secret Service via secretstorage (`secrets/secretstore_linux.py`); same target names |
+| Schedule | Task Scheduler (`platform/task_xml.py`) | systemd user service + timer (`platform/linux.py`, `SystemdScheduler`) |
+| Locks | Named mutexes | `flock` files (`platform/linux.py`, `FileLock`) |
+| Tray | wxPython window (`ui/`) | StatusNotifierItem + dbusmenu (`platform/sni.py`) |
+| Startup | Installer checkbox and Startup folder | XDG autostart `.desktop` (`platform/autostart.py`) |
+| Paths | `%LOCALAPPDATA%` | XDG data and config folders (`branding.Identity.data_dir`) |
+
+The Linux tray (`cli/main.py`, `tray`) runs the MCP HTTP child and serves the read-only dashboard (`mcp/dashboard.py`) on 127.0.0.1; clicking the icon opens it, Quit ends both. wxPython stays Windows-only (the lock pins it `sys_platform == "win32"`). The user-facing guide is [Linux](linux.md).
+
 ## Data layers
 
 One SQLCipher database (`storage/cipher.py` is the only module that imports SQLCipher):
