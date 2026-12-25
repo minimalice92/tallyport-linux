@@ -18,6 +18,7 @@ def test_config_home_uses_xdg_config_home(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert autostart.autostart_dir() == tmp_path / "autostart"
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="POSIX HOME fallback")
 def test_config_home_falls_back_to_dot_config(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

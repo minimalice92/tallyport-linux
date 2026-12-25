@@ -276,16 +276,18 @@ def test_mcp_turns_the_heap_cap_on(
 
 
 def test_tray_command_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The tray command refuses bad arguments everywhere, and Windows points at wx."""
-    err = io.StringIO()
-    code = cli.main(["tray", "--x"], store=store(), local_appdata=str(tmp_path), err=err)
-    assert code == cli.EXIT_USAGE and "no arguments" in err.getvalue()
+    """The tray command refuses bad arguments on Linux; the guard runs everywhere."""
+    if sys.platform == "linux":
+        err = io.StringIO()
+        code = cli.main(["tray", "--x"], store=store(), local_appdata=str(tmp_path), err=err)
+        assert code == cli.EXIT_USAGE and "no arguments" in err.getvalue()
     monkeypatch.setattr(sys, "platform", "win32")
     err = io.StringIO()
     code = cli.main(["tray"], store=store(), local_appdata=str(tmp_path), err=err)
     assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
 def test_autostart_enable_and_disable(tmp_path: Path) -> None:
     """enable writes the entry the desktops read; disable removes it and says so."""
     directory = tmp_path / "autostart"
@@ -324,6 +326,7 @@ def test_autostart_enable_and_disable(tmp_path: Path) -> None:
     assert code == 0 and "no startup entry" in out.getvalue()
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
 def test_autostart_rejects_anything_else(tmp_path: Path) -> None:
     err = io.StringIO()
     code = cli.main(["autostart", "maybe"], store=store(), local_appdata=str(tmp_path), err=err)
@@ -418,6 +421,7 @@ def test_keys_rejects_bad_usage(tmp_path: Path) -> None:
     assert code == cli.EXIT_USAGE and "usage" in err.getvalue()
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
 def test_notify_sends_one_freedesktop_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple] = []
 
@@ -454,9 +458,10 @@ def test_notify_sends_one_freedesktop_call(tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_notify_usage_and_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    err = io.StringIO()
-    code = cli.main(["notify"], store=store(), local_appdata=str(tmp_path), err=err)
-    assert code == cli.EXIT_USAGE and "usage" in err.getvalue()
+    if sys.platform == "linux":
+        err = io.StringIO()
+        code = cli.main(["notify"], store=store(), local_appdata=str(tmp_path), err=err)
+        assert code == cli.EXIT_USAGE and "usage" in err.getvalue()
     monkeypatch.setattr(sys, "platform", "win32")
     err = io.StringIO()
     code = cli.main(["notify", "hi"], store=store(), local_appdata=str(tmp_path), err=err)
