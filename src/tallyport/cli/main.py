@@ -5,6 +5,7 @@ need standard input and output.
     <cli> mcp                     the MCP server over stdio (MCP clients launch this)
     <cli> mcp-http                the MCP server over Streamable HTTP (the tray runs it)
     <cli> tray                    the Linux tray presence (SNI icon, dashboard on click)
+    <cli> autostart enable|disable  the tray at login (XDG autostart folder, Linux)
     <cli> query "SQL" [...]       read-only SQL over the views (tallyport.reader.cli)
     <cli> describe [NAME]         what a view and its columns mean
     <cli> views                   the view names
@@ -68,6 +69,7 @@ def _usage(ident: Identity) -> str:
         "  mcp                  serve the read-only MCP server over stdio\n"
         "  mcp-http             serve it over Streamable HTTP until stopped (the tray runs this)\n"
         "  tray                 the Linux tray presence: icon, dashboard on click, menu with Quit\n"
+        "  autostart enable|disable  run the tray at login (XDG autostart folder, Linux)\n"
         '  query "SQL"          read-only SQL over the views (see query --help)\n'
         "  describe [NAME]      what a view and its columns mean\n"
         "  views                list the views\n"
@@ -169,6 +171,37 @@ def _run_tray(
         lock.release()
 
 
+def _run_autostart(
+    args: Sequence[str],
+    *,
+    ident: Identity,
+    directory: Path | None,
+    out: TextIO,
+    err: TextIO,
+) -> int:
+    """`autostart enable|disable`: the tray in the XDG autostart folder (Linux only).
+
+    The entry runs `env PYTHONPATH=<src> <python> -m tallyport.cli tray`, the same
+    command the tray runs by hand from a checkout, so nothing needs installing.
+    """
+    if sys.platform != "linux":
+        err.write("autostart is Linux-only: on Windows the installer offers startup\n")
+        return EXIT_USAGE
+    if len(args) != 1 or args[0] not in ("enable", "disable"):
+        err.write("usage: autostart enable|disable\n")
+        return EXIT_USAGE
+    from tallyport.platform import autostart
+
+    if args[0] == "enable":
+        path = autostart.enable(ident, directory=directory)
+        out.write(f"the tray will start at login: {path}\n")
+    elif autostart.disable(ident, directory=directory):
+        out.write("removed the startup entry\n")
+    else:
+        out.write("no startup entry was installed\n")
+    return EXIT_OK
+
+
 def _default_store(ident: Identity) -> SecretStore:
     from tallyport.platform import make_secret_store  # platform import, kept late
 
@@ -187,6 +220,7 @@ def main(
     out: TextIO | None = None,
     err: TextIO | None = None,
     stop: threading.Event | None = None,
+    autostart_dir: Path | None = None,
 ) -> int:
     ident = ident or identity()
     args = list(sys.argv[1:] if argv is None else argv)
@@ -241,6 +275,14 @@ def main(
                 ident=ident,
                 local_appdata=local_appdata,
                 stop=stop,
+                err=err or sys.stderr,
+            )
+        if command == "autostart":
+            return _run_autostart(
+                args[1:],
+                ident=ident,
+                directory=autostart_dir,
+                out=out or sys.stdout,
                 err=err or sys.stderr,
             )
         if command in READER_COMMANDS:

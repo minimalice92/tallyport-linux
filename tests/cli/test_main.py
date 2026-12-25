@@ -284,3 +284,54 @@ def test_tray_command_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     err = io.StringIO()
     code = cli.main(["tray"], store=store(), local_appdata=str(tmp_path), err=err)
     assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
+
+
+def test_autostart_enable_and_disable(tmp_path: Path) -> None:
+    """enable writes the entry the desktops read; disable removes it and says so."""
+    directory = tmp_path / "autostart"
+    entry = directory / f"{identity().app_id}.desktop"
+    out = io.StringIO()
+    code = cli.main(
+        ["autostart", "enable"],
+        store=store(),
+        local_appdata=str(tmp_path),
+        autostart_dir=directory,
+        out=out,
+        err=io.StringIO(),
+    )
+    assert code == 0 and "start at login" in out.getvalue()
+    assert entry.is_file()
+    out = io.StringIO()
+    code = cli.main(
+        ["autostart", "disable"],
+        store=store(),
+        local_appdata=str(tmp_path),
+        autostart_dir=directory,
+        out=out,
+        err=io.StringIO(),
+    )
+    assert code == 0 and "removed" in out.getvalue()
+    assert not entry.exists()
+    out = io.StringIO()
+    code = cli.main(
+        ["autostart", "disable"],
+        store=store(),
+        local_appdata=str(tmp_path),
+        autostart_dir=directory,
+        out=out,
+        err=io.StringIO(),
+    )
+    assert code == 0 and "no startup entry" in out.getvalue()
+
+
+def test_autostart_rejects_anything_else(tmp_path: Path) -> None:
+    err = io.StringIO()
+    code = cli.main(["autostart", "maybe"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "usage" in err.getvalue()
+
+
+def test_autostart_is_linux_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    err = io.StringIO()
+    code = cli.main(["autostart", "enable"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
