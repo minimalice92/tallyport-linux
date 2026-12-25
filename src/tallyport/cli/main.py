@@ -4,6 +4,7 @@ need standard input and output.
 
     <cli> mcp                     the MCP server over stdio (MCP clients launch this)
     <cli> mcp-http                the MCP server over Streamable HTTP (the tray runs it)
+    <cli> tray                    the Linux tray presence (SNI icon, dashboard on click)
     <cli> query "SQL" [...]       read-only SQL over the views (tallyport.reader.cli)
     <cli> describe [NAME]         what a view and its columns mean
     <cli> views                   the view names
@@ -15,6 +16,7 @@ else runs, and the protocol writes to the original stream's buffer (rule 24).
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
 import threading
@@ -62,13 +64,108 @@ class _Sink:
 def _usage(ident: Identity) -> str:
     prog = ident.exe_cli.removesuffix(".exe")
     return (
-        f"usage: {prog} {{mcp,mcp-http,query,describe,views}} ...\n"
+        f"usage: {prog} {{mcp,mcp-http,tray,query,describe,views}} ...\n"
         "  mcp                  serve the read-only MCP server over stdio\n"
         "  mcp-http             serve it over Streamable HTTP until stopped (the tray runs this)\n"
+        "  tray                 the Linux tray presence: SNI icon, dashboard on click\n"
         '  query "SQL"          read-only SQL over the views (see query --help)\n'
         "  describe [NAME]      what a view and its columns mean\n"
         "  views                list the views\n"
     )
+
+
+TRAY_POLL_S: Final = 0.25
+
+
+def _run_tray(
+    args: Sequence[str],
+    *,
+    ident: Identity,
+    local_appdata: str | None,
+    stop: threading.Event | None,
+    err: TextIO,
+) -> int:
+    """The Linux tray presence: the MCP HTTP child plus an SNI tray icon.
+
+    The icon opens the dashboard on click; Ctrl+C, the quit signal file or the
+    `stop` event end it. Windows keeps the wx tray (tallyport.ui): no SNI there.
+    """
+    if sys.platform != "linux":
+        err.write("tray is Linux-only: on Windows the tray is the wx app (the ui module)\n")
+        return EXIT_USAGE
+    if args:
+        err.write("tray takes no arguments\n")
+        return EXIT_USAGE
+
+    from tallyport.mcp import child as child_mod
+    from tallyport.platform.linux import FileLock, state_dir
+    from tallyport.platform.sni import JeepneyBus, TrayApp, TrayError
+    from tallyport.ui.platform import QuitSignal
+
+    lock = FileLock(state_dir(ident) / "tray.lock")
+    if not lock.acquire():
+        err.write("another tray is already running\n")
+        return EXIT_OK
+    stop_event = stop if stop is not None else threading.Event()
+    quit_signal = QuitSignal(ident, create=True)
+    bus = JeepneyBus()
+    child = child_mod.HttpChild(ident=ident, local_appdata=local_appdata)
+
+    def open_dashboard() -> None:
+        port = child.port
+        if port is None:
+            log.warning("dashboard not up yet; click ignored")
+            return
+        import webbrowser
+
+        webbrowser.open(f"http://127.0.0.1:{port}/")
+
+    app = TrayApp(ident, bus=bus, on_activate=open_dashboard)
+
+    def watch() -> None:
+        """Mirror the child into the icon: Active/Passive and the dashboard URL."""
+        applied: tuple[str | None, str] = (None, "")
+        while not stop_event.is_set():
+            if quit_signal.is_set():
+                stop_event.set()
+                return
+            port = child.port
+            status = "Active" if port is not None else "Passive"
+            text = f"Dashboard: http://127.0.0.1:{port}/" if port is not None else "starting\u2026"
+            if status != applied[0] or text != applied[1]:
+                app.set_status(status)
+                app.set_tooltip(ident.display_name, text)
+                applied = (status, text)
+            stop_event.wait(TRAY_POLL_S)
+
+    import signal
+
+    def _stop(signum: int, frame: object) -> None:
+        stop_event.set()
+
+    previous: dict[int, object] = {}
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(ValueError, OSError):  # not the main thread: skip
+            previous[sig] = signal.signal(sig, _stop)
+    watcher = threading.Thread(target=watch, name="tray-watch", daemon=True)
+    try:
+        try:
+            app.start()
+        except TrayError as ex:
+            log.error("tray could not start: %s", ex)
+            return EXIT_INTERNAL
+        child.start()
+        watcher.start()
+        log.info("tray running: click the icon for the dashboard")
+        app.run(stop_event)
+        return EXIT_OK
+    finally:
+        stop_event.set()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        child.stop()
+        bus.close()
+        lock.release()
 
 
 def _default_store(ident: Identity) -> SecretStore:
@@ -136,6 +233,14 @@ def main(
                 watch=watch,
                 stop=stop,
                 instance=instances[0] if instances else "",
+            )
+        if command == "tray":
+            return _run_tray(
+                args[1:],
+                ident=ident,
+                local_appdata=local_appdata,
+                stop=stop,
+                err=err or sys.stderr,
             )
         if command in READER_COMMANDS:
 

@@ -273,3 +273,14 @@ def test_mcp_turns_the_heap_cap_on(
     out = io.StringIO()
     cli.main(["views"], store=store(), db_path=db, local_appdata=str(tmp_path), out=out)
     assert calls == [1]  # the reader commands don't
+
+
+def test_tray_command_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tray command refuses bad arguments everywhere, and Windows points at wx."""
+    err = io.StringIO()
+    code = cli.main(["tray", "--x"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "no arguments" in err.getvalue()
+    monkeypatch.setattr(sys, "platform", "win32")
+    err = io.StringIO()
+    code = cli.main(["tray"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
