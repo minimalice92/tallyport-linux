@@ -34,10 +34,12 @@ ALLOWLIST = {
     "BSD-2-Clause",
     "BSD-3-Clause",
     "Apache-2.0",
+    "Apache-2.0 OR BSD-3-Clause",
     "PSF-2.0",
     "ISC",
     "Zlib",
     "MIT-CMU",
+    "MIT-0",
     "0BSD",
     "CC0-1.0",
     "MPL-2.0",
@@ -51,11 +53,28 @@ NORMALISE = {
     "Apache License 2.0; Apache Software License": "Apache-2.0",
     "PSF; Python Software Foundation License": "PSF-2.0",
     "zlib/libpng": "Zlib",
+    "BSD 3-Clause License": "BSD-3-Clause",
+    "BSD 3-Clause License; BSD License": "BSD-3-Clause",
 }
 
 # Locked because a bundled package declares it, but excluded from every build.
 # numpy: declared by wxPython, unused; the M0 spike packed and ran wx without it.
 NOT_BUNDLED = {"numpy"}
+
+# Locked packages the platform running the check does not have installed
+# (platform markers in the lock), declared by hand after reading their
+# metadata: name -> (version, license, source URL). They are bundled on their
+# own platform, where the lane that has them renders them from metadata; the
+# secretstorage notice text is hand-kept in tools/notices/ like the others.
+OFF_PLATFORM = {
+    "secretstorage": ("3.3.3", "BSD-3-Clause", "https://github.com/mitya57/secretstorage"),
+    "pywin32": ("312", "PSF-2.0", "https://github.com/mhammond/pywin32"),
+    "wxpython": (
+        "4.3.2",
+        "LGPL-2.0-or-later WITH WxWindows-exception-3.1",
+        "https://wxPython.org/",
+    ),
+}
 
 
 def locked_packages() -> list[str]:
@@ -119,8 +138,9 @@ def check() -> int:
     info = declared_licenses(pkgs)
     bad = []
     for p in pkgs:
-        d = info.get(p.lower().replace("_", "-"))
-        lic = spdx(d["License"]) if d else "MISSING"
+        key = p.lower().replace("_", "-")
+        d = info.get(key)
+        lic = spdx(d["License"]) if d else OFF_PLATFORM.get(key, ("", "MISSING", ""))[1]
         if lic not in ALLOWLIST:
             bad.append(f"{p}: {lic}")
     for b in bad:
@@ -141,15 +161,22 @@ def render() -> str:
         "",
     ]
     for p in pkgs:
-        d = info[p.lower().replace("_", "-")]
-        parts += [
-            rule,
-            f"{d['Name']} {d['Version']}",
-            f"License: {spdx(d['License'])}",
-            f"Source: {d.get('URL', 'UNKNOWN')}",
-            "",
-        ]
-        texts = license_texts(p)
+        key = p.lower().replace("_", "-")
+        d = info.get(key)
+        if d is None:
+            # Not installed on this platform: declared by hand (OFF_PLATFORM).
+            version, lic, url = OFF_PLATFORM[key]
+            parts += [rule, f"{p} {version}", f"License: {lic}", f"Source: {url}", ""]
+            texts = []
+        else:
+            parts += [
+                rule,
+                f"{d['Name']} {d['Version']}",
+                f"License: {spdx(d['License'])}",
+                f"Source: {d.get('URL', 'UNKNOWN')}",
+                "",
+            ]
+            texts = license_texts(p)
         hand = HAND / f"{p.lower()}.txt"
         if hand.is_file():
             texts.append(("notes", hand.read_text(encoding="utf-8").strip()))
