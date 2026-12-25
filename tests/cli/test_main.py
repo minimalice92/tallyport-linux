@@ -335,3 +335,129 @@ def test_autostart_is_linux_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     err = io.StringIO()
     code = cli.main(["autostart", "enable"], store=store(), local_appdata=str(tmp_path), err=err)
     assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
+
+
+def test_keys_set_stores_both_targets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The prompts fill the client-id and secret targets; nothing lands on argv."""
+    import builtins
+    import getpass
+
+    the_store = MemorySecretStore({})
+    answers = iter(["client-abc"])
+    monkeypatch.setattr(builtins, "input", lambda prompt="": next(answers))
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "sec-xyz")
+    out, err = io.StringIO(), io.StringIO()
+    code = cli.main(
+        ["keys", "set", "--environment", "sandbox"],
+        store=the_store,
+        local_appdata=str(tmp_path),
+        out=out,
+        err=err,
+    )
+    assert code == 0 and "stored" in out.getvalue()
+    assert the_store.values[identity().cred_client_id] == "client-abc"
+    assert the_store.values[identity().cred_secret("sandbox")] == "sec-xyz"
+    assert identity().cred_secret("production") not in the_store.values
+
+
+def test_keys_set_aborts_over_an_existing_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import builtins
+    import getpass
+
+    the_store = MemorySecretStore({identity().cred_client_id: "old"})
+    answers = iter(["new-client", "n"])
+    monkeypatch.setattr(builtins, "input", lambda prompt="": next(answers))
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": "new-secret")
+    err = io.StringIO()
+    code = cli.main(
+        ["keys", "set", "--environment", "sandbox"],
+        store=the_store,
+        local_appdata=str(tmp_path),
+        out=io.StringIO(),
+        err=err,
+    )
+    assert code == 0 and "nothing written" in err.getvalue()
+    assert the_store.values[identity().cred_client_id] == "old"
+    assert identity().cred_secret("sandbox") not in the_store.values
+
+
+def test_keys_status_lists_what_is_set(tmp_path: Path) -> None:
+    the_store = MemorySecretStore({identity().cred_client_id: "x"})
+    out = io.StringIO()
+    code = cli.main(
+        ["keys", "status"],
+        store=the_store,
+        local_appdata=str(tmp_path),
+        out=out,
+        err=io.StringIO(),
+    )
+    assert code == 0
+    text = out.getvalue()
+    assert "client id: set" in text
+    assert "sandbox secret: not set" in text
+    assert "database key: not set" in text
+
+
+def test_keys_status_reports_an_unreadable_store(tmp_path: Path) -> None:
+    out = io.StringIO()
+    code = cli.main(
+        ["keys", "status"],
+        store=MemorySecretStore(unavailable=True),
+        local_appdata=str(tmp_path),
+        out=out,
+        err=io.StringIO(),
+    )
+    assert code == 0 and out.getvalue().count("unreadable") == 4
+
+
+def test_keys_rejects_bad_usage(tmp_path: Path) -> None:
+    err = io.StringIO()
+    code = cli.main(["keys", "frobnicate"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "usage" in err.getvalue()
+
+
+def test_notify_sends_one_freedesktop_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple] = []
+
+    class Bus:
+        def open(self) -> None:
+            calls.append(("open",))
+
+        def close(self) -> None:
+            calls.append(("close",))
+
+        def call(self, dest, path, interface, member, signature, body):
+            calls.append((dest, path, interface, member, signature, body))
+            return (7,)
+
+    from tallyport.platform import sni
+
+    monkeypatch.setattr(sni, "JeepneyBus", Bus)
+    out, err = io.StringIO(), io.StringIO()
+    code = cli.main(
+        ["notify", "hello", "--body", "world"],
+        store=store(),
+        local_appdata=str(tmp_path),
+        out=out,
+        err=err,
+    )
+    assert code == 0 and "sent" in out.getvalue()
+    dest, _path, interface, member, signature, body = calls[1]  # after open, before close
+    assert dest == "org.freedesktop.Notifications"
+    assert interface == "org.freedesktop.Notifications"
+    assert member == "Notify"
+    assert signature == "susssasa{sv}i"
+    assert body[3] == "hello" and body[4] == "world" and body[7] == -1
+    assert ("close",) in calls
+
+
+def test_notify_usage_and_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    err = io.StringIO()
+    code = cli.main(["notify"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "usage" in err.getvalue()
+    monkeypatch.setattr(sys, "platform", "win32")
+    err = io.StringIO()
+    code = cli.main(["notify", "hi"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()

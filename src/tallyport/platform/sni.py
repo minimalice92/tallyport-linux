@@ -80,8 +80,8 @@ class Pixmap:
         return (self.width, self.height, self.data)
 
 
-def _render(size: int) -> Pixmap:
-    """Draw one icon: a rounded dark badge with three teal tally bars."""
+def _render(size: int, accent: tuple[int, int, int, int] = _ACCENT) -> Pixmap:
+    """Draw one icon: a rounded dark badge with three tally bars in `accent`."""
     s = size * _SS
     margin = max(1, round(s * 0.13))
     radius = max(1, round(s * 0.22))
@@ -111,7 +111,7 @@ def _render(size: int) -> Pixmap:
                     color = _BG
                     for bx0, by0, bx1, by1 in bars:
                         if bx0 <= sx < bx1 and by0 <= sy < by1:
-                            color = _ACCENT
+                            color = accent
                             break
                     ar, ag, ab, aa = color
                     r_sum += ar
@@ -124,9 +124,23 @@ def _render(size: int) -> Pixmap:
     return Pixmap(size, size, bytes(out))
 
 
-def draw_tray_icons() -> tuple[Pixmap, ...]:
+def draw_tray_icons(accent: tuple[int, int, int, int] = _ACCENT) -> tuple[Pixmap, ...]:
     """The tray icon set, in the sizes hosts pick from."""
-    return tuple(_render(size) for size in _TRAY_SIZES)
+    return tuple(_render(size, accent) for size in _TRAY_SIZES)
+
+
+# The states the Linux tray can tell on its own: the dashboard is up (ok) or it
+# stopped (error). Sync state lives in systemd, away from the tray, so the Windows
+# syncing/warning states have no Linux counterpart yet.
+STATE_ACCENTS: Final = {
+    "ok": _ACCENT,
+    "error": (0xF4, 0x43, 0x36, 0xFF),  # red, the Windows error state's family
+}
+
+
+def render_state(state: str) -> tuple[Pixmap, ...]:
+    """The icon set for one state; an unknown state falls back to ok."""
+    return draw_tray_icons(STATE_ACCENTS.get(state, STATE_ACCENTS["ok"]))
 
 
 # --- the bus seam ------------------------------------------------------------------------
@@ -634,6 +648,7 @@ class TrayApp:
         self.pixmaps = tuple(pixmaps) if pixmaps is not None else draw_tray_icons()
         self.title = ident.display_name
         self.status = "Active"
+        self.state = "ok"
         self.tooltip_title = ident.display_name
         self.tooltip_text = "starting…"
 
@@ -685,6 +700,19 @@ class TrayApp:
     def set_tooltip(self, title: str, text: str) -> None:
         self.tooltip_title, self.tooltip_text = title, text
         self._emit_changed({"ToolTip": self.properties()["ToolTip"]})
+
+    def set_state(self, state: str) -> None:
+        """Recolour the icon for a tray state (`ok` or `error`) and republish it."""
+        if state == self.state:
+            return
+        self.state = state
+        self.pixmaps = render_state(state)
+        self._emit_changed(
+            {
+                "IconPixmap": [p.as_wire() for p in self.pixmaps],
+                "ToolTip": self.properties()["ToolTip"],
+            }
+        )
 
     # --- lifecycle ----------------------------------------------------------------------
     def start(self, *, attempts: int = 5, delay_s: float = 1.0) -> None:

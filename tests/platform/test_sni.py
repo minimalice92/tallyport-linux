@@ -360,3 +360,24 @@ def test_group_props_bytes_parse_through_jeepney() -> None:
         (2, {"label": ("s", "Open Dashboard")}),
     ]
     assert end == len(blob)
+
+
+def test_set_state_recolours_and_republishes() -> None:
+    bus = FakeBus()
+    app = sni.TrayApp(IDENT, bus=bus)
+    app.set_state("ok")  # the default state: nothing to emit
+    assert not bus.emits
+    app.set_state("error")
+    _path, interface, member, values = bus.emits[-1]
+    assert (interface, member) == (sni.PROPERTIES_INTERFACE, "PropertiesChanged")
+    assert set(values) == {"IconPixmap", "ToolTip"}
+    assert values["IconPixmap"][0] == "a(iiay)"
+    bar = app.pixmaps[0].data[(18 * 22 + 7) * 4 : (18 * 22 + 7) * 4 + 4]
+    assert bar == bytes([255, 0xF4, 0x43, 0x36])  # the red error bar
+    app.set_state("ok")
+    bar = app.pixmaps[0].data[(18 * 22 + 7) * 4 : (18 * 22 + 7) * 4 + 4]
+    assert bar == bytes([255, 0x2D, 0xD4, 0xBF])  # back to the teal default
+
+
+def test_render_state_falls_back_to_ok_for_unknown() -> None:
+    assert sni.render_state("nope")[0].data == sni.draw_tray_icons()[0].data
