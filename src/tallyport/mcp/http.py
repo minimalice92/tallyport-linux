@@ -28,7 +28,6 @@ import json
 import logging
 import secrets
 import socket
-import socketserver
 import sys
 import threading
 import time
@@ -288,7 +287,8 @@ class _HttpServer(ThreadingHTTPServer):
     daemon_threads = True
     # SO_REUSEADDR lets the port be rebound once our own sockets sit in TIME_WAIT
     # (a restart); it never lets a second live listener bind the same port, which
-    # is the rule kept here. Windows adds SO_EXCLUSIVEADDRUSE in server_bind.
+    # is the rule kept here. Windows sets SO_EXCLUSIVEADDRUSE instead (the two
+    # options are mutually exclusive there); server_bind picks one per platform.
     allow_reuse_address = True  # never share a port with another live listener
 
     def __init__(self, address: tuple[str, int], host: HttpHost) -> None:
@@ -324,12 +324,19 @@ class _HttpServer(ThreadingHTTPServer):
         log.info("MCP HTTP connection error: %s", type(sys.exc_info()[1]).__name__)
 
     def server_bind(self) -> None:
-        # Windows lets a second socket bind a port in use unless it is exclusive.
+        # Exactly one option per platform: Windows sets SO_EXCLUSIVEADDRUSE (a
+        # second live listener can never take the port), elsewhere SO_REUSEADDR
+        # rebinds our own TIME_WAIT sockets. The two are mutually exclusive on
+        # Windows -- setting both makes bind fail with WSAEINVAL (WinError
+        # 10022) -- so the parent's bind is not called: it would set
+        # SO_REUSEADDR on top of the exclusive one.
         exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
         if exclusive is not None:
             self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
-        # TCPServer's bind, without HTTPServer's slow getfqdn lookup.
-        socketserver.TCPServer.server_bind(self)
+        elif self.allow_reuse_address and hasattr(socket, "SO_REUSEADDR"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.socket.bind(self.server_address)
+        self.server_address = self.socket.getsockname()
         self.server_name, self.server_port = (
             str(self.server_address[0]),
             int(self.server_address[1]),
