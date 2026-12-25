@@ -26,15 +26,15 @@ class FakeItem:
         self.label = label
         self.secret = secret
 
-    def get_secret(self) -> str:
+    def get_secret(self) -> bytes:  # the real service stores bytes
         if self._collection.fail_read is not None:
             raise self._collection.fail_read
-        return self.secret
+        return self.secret.encode("utf-8") if isinstance(self.secret, str) else self.secret
 
-    def set_secret(self, value: str) -> None:
+    def set_secret(self, secret: bytes) -> None:
         if self._collection.fail_write is not None:
             raise self._collection.fail_write
-        self.secret = value
+        self.secret = secret.decode("utf-8")
 
     def delete(self) -> None:
         if self._collection.fail_delete is not None:
@@ -55,12 +55,12 @@ class FakeCollection:
         self.calls.append(("search", key[1]))
         return iter([self.items[key]] if key in self.items else [])
 
-    def create_item(self, label: str, attributes: dict[str, str], value: str) -> FakeItem:
+    def create_item(self, label: str, attributes: dict[str, str], secret: bytes) -> FakeItem:
         if self.fail_write is not None:
             raise self.fail_write
         self.calls.append(("create", label))
         key = (attributes["application"], attributes["target"])
-        item = FakeItem(self, key, label, value)
+        item = FakeItem(self, key, label, secret.decode("utf-8"))
         self.items[key] = item
         return item
 
@@ -74,6 +74,7 @@ class FakeSecretService:
     def module(self) -> Any:
         service = self
         return SimpleNamespace(
-            dbus_connection=lambda: SimpleNamespace(get_collection=lambda: service.collection),
+            open_dbus_connection=lambda: None,
+            get_default_collection=lambda connection: service.collection,
             exceptions=SimpleNamespace(SecretStorageException=FakeSecretError),
         )

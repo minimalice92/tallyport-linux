@@ -76,7 +76,7 @@ class SecretStorageApi:
         return self._ss, errors
 
     def _collection(self, ss: Any) -> Any:
-        return ss.dbus_connection().get_collection()
+        return ss.get_default_collection(ss.open_dbus_connection())
 
     def _find(self, collection: Any, target: str) -> Any | None:
         attributes = {APP_ATTRIBUTE: self._identity.app_id, TARGET_ATTRIBUTE: target}
@@ -95,8 +95,8 @@ class SecretStorageApi:
         if found is None:
             return None
         try:
-            return found.get_secret()
-        except errors as ex:
+            return found.get_secret().decode("utf-8")  # the service stores bytes
+        except (*errors, UnicodeDecodeError) as ex:
             raise SecretUnavailable(
                 f"Secret Service could not read {target} ({self._error_name(ex)})"
             ) from None
@@ -106,11 +106,12 @@ class SecretStorageApi:
         collection = self._collection(ss)
         found = self._find(collection, target)
         attributes = {APP_ATTRIBUTE: self._identity.app_id, TARGET_ATTRIBUTE: target}
+        data = value.encode("utf-8")  # the service stores bytes
         try:
             if found is None:
-                collection.create_item(label=target, attributes=attributes, value=value)
+                collection.create_item(label=target, attributes=attributes, secret=data)
             else:
-                found.set_secret(value)
+                found.set_secret(data)
         except errors as ex:
             raise SecretWriteError(
                 f"Secret Service could not store {target} ({self._error_name(ex)})"

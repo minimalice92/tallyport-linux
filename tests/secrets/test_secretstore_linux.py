@@ -85,7 +85,8 @@ def test_non_string_stored_value_is_unavailable(
 ) -> None:
     target = IDENT.cred_db_key
     store.set(target, SECRET)
-    ss.collection.items[("credtest", target)].secret = b"not-a-string"  # type: ignore[assignment]
+    # invalid UTF-8: the service stores bytes, so this is a corrupt stored value
+    ss.collection.items[("credtest", target)].secret = b"\xff\xfe"  # type: ignore[assignment]
     with pytest.raises(SecretUnavailable):
         store.get(target)
 
