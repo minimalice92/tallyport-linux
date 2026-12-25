@@ -24,13 +24,19 @@ python3.14 -m venv .venv
 
 The lock is platform-aware: wxPython and pywin32 install only on Windows, secretstorage only on Linux, so the same command works everywhere.
 
+The Linux package lane (`.github/workflows/linux-package.yml`) also builds a wheel and an sdist on pushes and `v*` tags, uploaded as run artifacts with checksums. The wheel carries the code and the `tallyport` command; its runtime dependencies are the locked requirements, installed beside it:
+
+```bash
+pip install --require-hashes --no-deps -r requirements/runtime.txt dist/tallyport-*.whl
+```
+
 ## Run it
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m tallyport.cli tray
 ```
 
-The tray icon appears in your system tray. **Click** it to open the dashboard in your browser — a read-only control panel served on `127.0.0.1` (the tray tooltip shows the exact URL; the MCP HTTP port defaults to 47815). **Right-click** it for the menu: Open Dashboard, and Quit. The tooltip and icon status mirror the tray's Active/Passive state.
+The tray icon appears in your system tray. **Click** it to open the dashboard in your browser — a read-only control panel served on `127.0.0.1` (the tray tooltip shows the exact URL; the MCP HTTP port defaults to 47815). **Right-click** it for the menu: Open Dashboard, and Quit. The tooltip and icon status mirror the tray's Active/Passive state; when the dashboard stops unexpectedly the icon turns red and the desktop gets a notification.
 
 Everything else is the same console CLI as Windows:
 
@@ -39,6 +45,8 @@ PYTHONPATH=src .venv/bin/python -m tallyport.cli query "SELECT * FROM accounts"
 PYTHONPATH=src .venv/bin/python -m tallyport.cli describe
 PYTHONPATH=src .venv/bin/python -m tallyport.cli views
 ```
+
+The Linux-specific commands are `keys status|set` — the Plaid keys in the secret store; `set` prompts, so secrets never touch the command line or the shell history — and `notify SUMMARY [--body TEXT]`, one desktop notification.
 
 ## Start at login
 
@@ -81,7 +89,7 @@ Sync runs are the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.w
 
 ## What is not on Linux yet
 
-- A release artifact: Linux is source-only for now; releases ship the Windows installer.
+- A system package: the lane builds a wheel and sdist, but there is no deb or AppImage yet, and the release assets stay Windows-only.
 - The wx window UI (tabs, tray colours, notifications). The Linux tray shows status in its tooltip and menu; the dashboard is the window.
 - The first-run wizard and in-app update check.
 

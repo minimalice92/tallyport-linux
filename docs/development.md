@@ -22,7 +22,7 @@ python3.14 -m venv .venv
 .venv/bin/python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
 ```
 
-Run the tray from a checkout with `PYTHONPATH=src .venv/bin/python -m tallyport.cli tray`; `autostart enable|disable` manages the login entry. Linux CI (`.github/workflows/linux.yml`) runs ruff and pytest on pushes to `master` and `bionic/**`; mypy, licenses and the packaging lanes stay on the Windows runner. The user-facing guide is [Linux](linux.md).
+Run the tray from a checkout with `PYTHONPATH=src .venv/bin/python -m tallyport.cli tray`; `autostart enable|disable` manages the login entry. Linux CI (`.github/workflows/linux.yml`) runs ruff and pytest on pushes to `master` and `bionic/**`; mypy, licenses and the Windows packaging lanes stay on the Windows runner. The Linux package lane (`.github/workflows/linux-package.yml`) builds a wheel and sdist on pushes and tags. The user-facing guide is [Linux](linux.md).
 
 ## Checks (the same as CI)
 

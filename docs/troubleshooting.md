@@ -12,6 +12,7 @@ Start in the app: open **Activity**, select the line, and follow its "What to do
 - **Keys can't be read.** The database key lives in the Secret Service (GNOME Keyring, KeePassXC). If the keyring is locked or the item is gone, unlock it and restart the tray; see [Security](security.md).
 - **Autostart doesn't run the tray.** Check `~/.config/autostart/tallyport.desktop` exists and its Exec line points at a checkout that still exists; re-run `autostart enable` after moving the checkout.
 - **Syncs don't run.** They are systemd user timers: `systemctl --user list-timers 'tallyport*'` shows the next run and `systemctl --user status tallyport-sync.timer` the errors; re-register with the worker's `register-task`.
+- **`notify` fails, or nothing appears.** A desktop notification server must be running (GNOME and KDE ship one); the command says when the session bus or the server is missing.
 
 ## The tray icon is amber or red
 

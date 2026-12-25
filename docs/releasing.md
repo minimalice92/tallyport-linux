@@ -18,7 +18,7 @@ For maintainers. A release is built only by CI from a tag on the main repository
 
 The installer's name must keep matching `*setup*.exe`: the in-app update check looks for that asset.
 
-Linux has no release artifact yet: the port runs from source (see [Linux](linux.md)). When Linux packaging lands, add its assets and checksums to this table; until then, tag notes should say the installer is Windows-only.
+Linux builds a wheel and sdist in its own lane (`.github/workflows/linux-package.yml`) on pushes to master and `bionic/**` and on `v*` tags, uploaded as run artifacts with checksums — not release assets. The release assets stay Windows-only until a Linux release exists; when one does, add its assets and checksums to this table.
 
 ## Before tagging
 
