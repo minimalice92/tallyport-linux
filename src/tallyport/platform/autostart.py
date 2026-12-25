@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Final
 
-from tallyport.branding import Identity
+from tallyport.branding import APP_ID, Identity
 
 AUTOSTART_SUBDIR: Final = "autostart"
 
@@ -45,13 +45,13 @@ def tray_command() -> str:
     """The tray command for the Exec line: this interpreter, this checkout's src."""
     src = Path(__file__).resolve().parents[2]
     python = str(sys.executable)
-    return f"env PYTHONPATH={_quote(str(src))} {_quote(str(python))} -m tallyport.cli tray"
+    return f"env PYTHONPATH={_quote(str(src))} {_quote(str(python))} -m {APP_ID}.cli tray"
 
 
 def default_icon() -> Path | None:
     """This checkout's 256 px icon, or None when the assets are not here."""
     root = Path(__file__).resolve().parents[3]
-    icon = root / "assets" / "icons" / "tallyport-256.png"
+    icon = root / "assets" / "icons" / f"{APP_ID}-256.png"
     return icon if icon.is_file() else None
 
 

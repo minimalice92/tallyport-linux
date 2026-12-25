@@ -65,7 +65,7 @@ class _Sink:
 def _usage(ident: Identity) -> str:
     prog = ident.exe_cli.removesuffix(".exe")
     return (
-        f"usage: {prog} {{mcp,mcp-http,tray,query,describe,views}} ...\n"
+        f"usage: {prog} {{mcp,mcp-http,tray,autostart,query,describe,views}} ...\n"
         "  mcp                  serve the read-only MCP server over stdio\n"
         "  mcp-http             serve it over Streamable HTTP until stopped (the tray runs this)\n"
         "  tray                 the Linux tray presence: icon, dashboard on click, menu with Quit\n"

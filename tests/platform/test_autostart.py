@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tallyport.branding import identity
+from tallyport.branding import APP_ID, identity
 from tallyport.platform import autostart
 
 
@@ -28,19 +28,19 @@ def test_config_home_falls_back_to_dot_config(
 
 def test_entry_has_the_fields_desktops_read(tmp_path: Path) -> None:
     path = autostart.enable(identity(), directory=tmp_path)
-    assert path == tmp_path / "tallyport.desktop"
+    assert path == tmp_path / f"{identity().app_id}.desktop"
     text = path.read_text(encoding="utf-8")
     assert "[Desktop Entry]" in text
     assert "Type=Application" in text
-    assert "Name=Tallyport" in text
-    assert "Exec=" in text and "-m tallyport.cli tray" in text
+    assert f"Name={identity().display_name}" in text
+    assert "Exec=" in text and f"-m {APP_ID}.cli tray" in text
     assert "Terminal=false" in text
     assert "X-GNOME-Autostart-enabled=true" in text
 
 
 def test_icon_line_only_when_an_icon_is_given(tmp_path: Path) -> None:
     ident = identity()
-    icon = tmp_path / "tallyport.png"
+    icon = tmp_path / f"{APP_ID}.png"
     text = autostart.render_entry(ident, command="cmd", icon=icon)
     assert f"Icon={icon}" in text
     text = autostart.render_entry(ident, command="cmd", icon=None)
