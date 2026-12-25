@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tallyport</title>
+<style>
+  :root {
+    --bg: #101216; --panel: #171a20; --panel-2: #1c2028; --line: #262b34;
+    --text: #e8eaed; --muted: #9aa1ab; --faint: #6b7280;
+    --accent: #2dd4bf; --accent-dim: #14b8a633;
+    --ok: #34d399; --warn: #fbbf24; --err: #f87171;
+    --pos: #e8eaed; --neg: #f87171;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f7f9; --panel: #ffffff; --panel-2: #eef0f3; --line: #e2e5ea;
+      --text: #1a1d23; --muted: #5c636e; --faint: #8b929c;
+      --accent: #0d9488; --accent-dim: #0d948822;
+      --ok: #059669; --warn: #d97706; --err: #dc2626;
+      --pos: #1a1d23; --neg: #dc2626;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 28px 20px 60px; }
+  header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 22px; }
+  h1 { font-size: 20px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
+  .pill {
+    font-size: 11px; color: var(--muted); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px;
+  }
+  .meta { margin-left: auto; color: var(--faint); font-size: 12px; display: flex; gap: 14px; align-items: center; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.err { background: var(--err); }
+  .banner {
+    display: none; margin-bottom: 18px; padding: 12px 16px; border-radius: 10px;
+    background: var(--panel); border: 1px solid var(--line); color: var(--muted);
+  }
+  .banner.show { display: block; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 26px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+  }
+  .card .label { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+  .card .value { font-size: 22px; font-weight: 620; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  section { margin-bottom: 30px; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.07em; margin: 0 0 10px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th { text-align: left; font-size: 11px; color: var(--faint); font-weight: 550; text-transform: uppercase; letter-spacing: 0.05em; padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+  td { padding: 9px 14px; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: none; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .neg { color: var(--neg); }
+  .muted { color: var(--muted); }
+  .badge {
+    display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px;
+    background: var(--accent-dim); color: var(--accent); border: 1px solid transparent; white-space: nowrap;
+  }
+  .badge.warn { background: #fbbf2418; color: var(--warn); }
+  .badge.err { background: #f8717118; color: var(--err); }
+  .badge.muted { background: var(--panel-2); color: var(--muted); }
+  .empty { color: var(--faint); padding: 18px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .desc { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  footer { color: var(--faint); font-size: 12px; margin-top: 34px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 id="app-name">Tallyport</h1>
+    <span class="pill" id="app-version"></span>
+    <div class="meta">
+      <span id="health"></span>
+      <span id="fresh"></span>
+      <span id="refresh-state"></span>
+    </div>
+  </header>
+  <div class="banner" id="banner"></div>
+  <div class="stats" id="stats"></div>
+  <section>
+    <h2>Accounts</h2>
+    <div id="accounts"></div>
+  </section>
+  <section>
+    <h2>Recent activity</h2>
+    <div id="recent"></div>
+  </section>
+  <section>
+    <h2>Connections</h2>
+    <div id="connections"></div>
+  </section>
+  <footer id="footer"></footer>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const HEALTH = { ok: ["ok", "healthy"], needs_action: ["warn", "needs attention"], error: ["err", "error"], archived: ["muted", "archived"] };
+let loadedAt = null;
+
+function badge(text, cls) { return `<span class="badge ${cls || ""}">${esc(text)}</span>`; }
+function healthBadge(health) {
+  const [cls, label] = HEALTH[health] || ["muted", health];
+  return `<span class="dot ${cls === "muted" ? "" : cls}"></span>${esc(label)}`;
+}
+
+function renderStats(d) {
+  const accounts = d.accounts.filter((a) => !a.closed);
+  const need = d.connections.filter((c) => c.needs_action).length;
+  const cards = [
+    ["Accounts", accounts.length],
+    ["Connections needing attention", need],
+    ["AI access", d.ai.enabled ? (d.ai.allow_sql ? "on · SQL" : "on") : "off"],
+    ["Data as of", d.as_of ? d.as_of.slice(0, 10) : "—"],
+  ];
+  $("stats").innerHTML = cards.map(([l, v]) =>
+    `<div class="card"><div class="label">${esc(l)}</div><div class="value">${esc(v)}</div></div>`).join("");
+}
+
+function renderAccounts(d) {
+  if (!d.accounts.length) return ($("accounts").innerHTML = '<div class="empty">No accounts yet.</div>');
+  const rows = d.accounts.map((a) => {
+    const bal = a.balance == null ? "—" : `${esc(a.balance)}${a.currency ? " " + esc(a.currency) : ""}`;
+    const cls = a.balance != null && /^-/.test(a.balance) ? "neg" : "";
+    return `<tr>
+      <td>${esc(a.nickname)}</td>
+      <td class="muted">${esc(a.bank || "")}</td>
+      <td class="muted">${esc(a.type)}${a.subtype ? " · " + esc(a.subtype) : ""}</td>
+      <td>${badge(a.group)}</td>
+      <td class="num ${cls}">${bal}</td>
+      <td class="num muted">${a.available == null ? "" : esc(a.available)}</td>
+    </tr>`;
+  }).join("");
+  $("accounts").innerHTML = `<table><thead><tr><th>Account</th><th>Bank</th><th>Type</th><th>Group</th><th class="num">Balance</th><th class="num">Available</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderRecent(d) {
+  if (!d.recent.length) return ($("recent").innerHTML = '<div class="empty">No transactions yet.</div>');
+  const rows = d.recent.map((t) => {
+    const cls = /^-/.test(t.amount || "") ? "neg" : "";
+    return `<tr>
+      <td class="muted">${esc(t.date)}</td>
+      <td>${esc(t.account)}</td>
+      <td class="desc" title="${esc(t.name)}">${esc(t.name)}</td>
+      <td class="muted">${esc(t.category || "")}</td>
+      <td class="num ${cls}">${esc(t.amount)}${t.pending ? " " + badge("pending", "muted") : ""}</td>
+    </tr>`;
+  }).join("");
+  $("recent").innerHTML = `<table><thead><tr><th>Date</th><th>Account</th><th>Description</th><th>Category</th><th class="num">Amount</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderConnections(d) {
+  if (!d.connections.length) return ($("connections").innerHTML = '<div class="empty">No connections yet.</div>');
+  const rows = d.connections.map((c) => `<tr>
+    <td>${esc(c.name || c.bank || "")}</td>
+    <td>${healthBadge(c.health)}${c.error_code ? ` <span class="muted">${esc(c.error_code)}</span>` : ""}</td>
+    <td class="muted">${c.data_as_of ? esc(String(c.data_as_of).slice(0, 10)) : "—"}</td>
+  </tr>`).join("");
+  $("connections").innerHTML = `<table><thead><tr><th>Connection</th><th>Health</th><th>Data as of</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("/api/summary", { cache: "no-store" });
+    const d = await r.json();
+    if (!r.ok || d.error) {
+      $("banner").textContent = d.error || `Could not load (${r.status})`;
+      $("banner").classList.add("show");
+      return;
+    }
+    $("banner").classList.remove("show");
+    $("app-name").textContent = d.app.name;
+    $("app-version").textContent = "v" + d.app.version;
+    $("health").innerHTML = healthBadge(d.overall_health);
+    loadedAt = new Date();
+    renderStats(d); renderAccounts(d); renderRecent(d); renderConnections(d);
+    $("footer").textContent = "Read-only local dashboard · refreshes every 30 s";
+  } catch (e) {
+    $("banner").textContent = "Cannot reach the dashboard service.";
+    $("banner").classList.add("show");
+  }
+}
+setInterval(() => {
+  refresh();
+  if (loadedAt) $("refresh-state").textContent = "updated " + Math.round((Date.now() - loadedAt) / 1000) + "s ago";
+}, 30000);
+refresh();
+</script>
+</body>
+</html>

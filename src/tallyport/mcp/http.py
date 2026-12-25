@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import hmac
 import io
+import json
 import logging
 import secrets
 import socket
@@ -31,6 +32,7 @@ import socketserver
 import sys
 import threading
 import time
+from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Final
@@ -38,7 +40,7 @@ from urllib.parse import urlsplit
 
 from tallyport.branding import Identity, identity
 from tallyport.contracts.platform import SecretStore
-from tallyport.mcp import data
+from tallyport.mcp import dashboard, data
 from tallyport.mcp.protocol import MAX_MESSAGE_BYTES, SUPPORTED_VERSIONS, Server
 from tallyport.secrets.scrubber import default_scrubber
 
@@ -167,8 +169,46 @@ class _Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self) -> None:
+        path = urlsplit(self.path).path.rstrip("/") or "/"
+        if path in ("/", "/api/summary"):
+            self._dashboard_get(path)
+            return
         if self._guard():
             self._error(HTTPStatus.METHOD_NOT_ALLOWED, "this server offers no event stream")
+
+    def _dashboard_get(self, path: str) -> None:
+        """The localhost dashboard: the same host and origin checks as MCP, no token
+        (a browser can't carry one), and off entirely when other devices are
+        allowed, so the data never leaves this machine."""
+        host = self.server.host
+        if host.allow_other_devices:
+            self._error(HTTPStatus.FORBIDDEN, "the dashboard is loopback-only")
+            return
+        name = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
+        if name not in _LOOPBACK_HOSTS:
+            self._error(HTTPStatus.FORBIDDEN, "host not allowed")
+            return
+        origin = self.headers.get("Origin")
+        if origin is not None and not _loopback_origin(origin):
+            self._error(HTTPStatus.FORBIDDEN, "origin not allowed")
+            return
+        if path == "/":
+            self._finish(
+                HTTPStatus.OK,
+                dashboard.dashboard_html().encode("utf-8"),
+                "text/html; charset=utf-8",
+            )
+            return
+        if host.summary is None:
+            self._error(HTTPStatus.NOT_FOUND, "no summary here")
+            return
+        try:
+            payload = host.summary()
+        except dashboard.DashboardError as ex:
+            body = json.dumps({"error": str(ex)}).encode("utf-8")
+            self._finish(HTTPStatus.SERVICE_UNAVAILABLE, body, "application/json")
+            return
+        self._finish(HTTPStatus.OK, json.dumps(payload).encode("utf-8"), "application/json")
 
     def do_DELETE(self) -> None:
         if self._guard():
@@ -321,6 +361,7 @@ class HttpHost:
         port_tries: int = PORT_TRIES,
         max_connections: int = MAX_CONNECTIONS,
         request_deadline_s: float = REQUEST_DEADLINE_S,
+        summary: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self.mcp = mcp
         self.store = store
@@ -330,6 +371,7 @@ class HttpHost:
         self.port_tries = max(1, port_tries)
         self.max_connections = max(1, max_connections)
         self.request_deadline_s = request_deadline_s
+        self.summary = summary
         self._lock = threading.Lock()
         self._httpd: _HttpServer | None = None
         self._thread: threading.Thread | None = None
