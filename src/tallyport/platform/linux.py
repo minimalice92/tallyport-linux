@@ -222,7 +222,9 @@ class FileLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # fcntl is Linux-only: Windows mypy cannot see it (the mirror of the
+            # winreg lines in ui/platform.py, which Windows mypy resolves fine).
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # type: ignore[attr-defined]
         except OSError:
             os.close(fd)
             return None
@@ -248,7 +250,7 @@ class FileLock:
 
         fd, self._fd = self._fd, None
         try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            fcntl.flock(fd, fcntl.LOCK_UN)  # type: ignore[attr-defined]
         finally:
             os.close(fd)
 
@@ -260,7 +262,7 @@ class FileLock:
             return True
         import fcntl
 
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        fcntl.flock(fd, fcntl.LOCK_UN)  # type: ignore[attr-defined]
         os.close(fd)
         return False
 
@@ -295,7 +297,7 @@ def process_started_at() -> dt.datetime | None:
         # contain spaces and parentheses: parse everything after the last ")".
         ticks = int(stat.rpartition(")")[2].split()[19])
         uptime = float(Path("/proc/uptime").read_text().split()[0])
-        hz = os.sysconf("SC_CLK_TCK")
+        hz = os.sysconf("SC_CLK_TCK")  # type: ignore[attr-defined]  # Linux-only
     except OSError, ValueError, IndexError:
         return None
     boot = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=uptime)
