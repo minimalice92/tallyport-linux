@@ -3,6 +3,6 @@
 plaid-python==48.2.0
 httpx==0.29.0
 sqlcipher3-wheels==0.5.7
-wxPython==4.3.2
+wxPython==4.3.2 ; sys_platform == "win32"
 pywin32==312 ; sys_platform == "win32"
 secretstorage==3.3.3 ; sys_platform == "linux"

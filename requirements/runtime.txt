@@ -619,7 +619,7 @@ urllib3==2.8.0 \
     --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
     --hash=sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63
     # via plaid-python
-wxpython==4.3.2 \
+wxpython==4.3.2 ; sys_platform == "win32" \
     --hash=sha256:03c20c625acd9bc97f1fbe12db8ba74c35a20306c1ae04480d4c4c2af62ca499 \
     --hash=sha256:100d532ddaf457e21421f69fbcaf63d6403dc10d70ca80c1726152aaf4967856 \
     --hash=sha256:29beb69852278de27834b529bdf9b9b229bfb1bb765831b94b881f8edc3629e0 \
