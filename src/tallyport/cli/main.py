@@ -23,9 +23,10 @@ import contextlib
 import logging
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import BinaryIO, Final, TextIO
+from types import FrameType
+from typing import Any, BinaryIO, Final, TextIO
 
 from tallyport.branding import Identity, identity
 from tallyport.contracts.platform import SecretStore
@@ -179,7 +180,9 @@ def _run_tray(
     def _stop(signum: int, frame: object) -> None:
         stop_event.set()
 
-    previous: dict[int, object] = {}
+    # signal.signal's handler union is private in typeshed (_HANDLER); spell it out.
+    Handler = Callable[[int, FrameType | None], Any] | int | signal.Handlers | None
+    previous: dict[signal.Signals, Handler] = {}
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(ValueError, OSError):  # not the main thread: skip
             previous[sig] = signal.signal(sig, _stop)
@@ -198,7 +201,8 @@ def _run_tray(
     finally:
         stop_event.set()
         for sig, handler in previous.items():
-            signal.signal(sig, handler)
+            if handler is not None:
+                signal.signal(sig, handler)
         child.stop()
         bus.close()
         lock.release()

@@ -48,6 +48,12 @@ strict = true
 mypy_path = "src"
 packages = ["tallyport"]
 
+# jeepney (the session bus) ships no stubs; its calls are Any and the tray's
+# wire-format code is typed around them, the way windows.py treats pywin32.
+[[tool.mypy.overrides]]
+module = ["jeepney", "jeepney.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]

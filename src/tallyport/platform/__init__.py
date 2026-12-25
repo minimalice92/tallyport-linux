@@ -15,6 +15,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from tallyport.branding import Identity
 from tallyport.contracts.platform import NamedMutex, Scheduler, SecretStore
@@ -25,7 +26,8 @@ class SchedulerError(Exception):
     never secrets."""
 
 
-def _impl():
+def _impl() -> Any:
+    """This machine's platform module: `windows` or `linux`, imported late."""
     if sys.platform == "win32":
         from tallyport.platform import windows
 
@@ -65,7 +67,8 @@ def make_sync_mutex(identity: Identity) -> NamedMutex:
 
 def make_file_lock(path: Path) -> NamedMutex:
     """The database/migration lock at `path` (byte-range lock or fcntl.flock)."""
-    return _impl().FileLock(path)
+    lock: NamedMutex = _impl().FileLock(path)
+    return lock
 
 
 def make_secret_store(identity: Identity) -> SecretStore:
@@ -86,24 +89,29 @@ def run_hidden(
     args: Sequence[str], *, timeout_s: float = 30.0
 ) -> subprocess.CompletedProcess[bytes]:
     """Start a child process the way rule 19 asks, on this platform."""
-    return _impl().run_hidden(args, timeout_s=timeout_s)
+    result: subprocess.CompletedProcess[bytes] = _impl().run_hidden(args, timeout_s=timeout_s)
+    return result
 
 
 def database_in_use(path: Path) -> bool:
     """True when another process has the database file in use (restore busy check)."""
-    return _impl().database_in_use(path)
+    in_use: bool = _impl().database_in_use(path)
+    return in_use
 
 
 def process_started_at() -> dt.datetime | None:
     """When this process started, in UTC; None where the platform won't say."""
-    return _impl().process_started_at()
+    started: dt.datetime | None = _impl().process_started_at()
+    return started
 
 
 def sync_lock_path(identity: Identity, local_appdata: str | None = None) -> Path:
     """The database lock file, beside the database."""
-    return _impl().sync_lock_path(identity, local_appdata)
+    path: Path = _impl().sync_lock_path(identity, local_appdata)
+    return path
 
 
 def migration_lock_path(identity: Identity, local_appdata: str | None = None) -> Path:
     """The lock that lets one process at a time migrate the database (review R5)."""
-    return _impl().migration_lock_path(identity, local_appdata)
+    path: Path = _impl().migration_lock_path(identity, local_appdata)
+    return path

@@ -94,9 +94,10 @@ class SecretStorageApi:
         found = self._find(self._collection(ss), target)
         if found is None:
             return None
+        caught: tuple[type[BaseException], ...] = (*errors, UnicodeDecodeError)
         try:
-            return found.get_secret().decode("utf-8")  # the service stores bytes
-        except (*errors, UnicodeDecodeError) as ex:
+            return str(found.get_secret().decode("utf-8"))  # the service stores bytes
+        except caught as ex:
             raise SecretUnavailable(
                 f"Secret Service could not read {target} ({self._error_name(ex)})"
             ) from None

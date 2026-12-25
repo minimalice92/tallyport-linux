@@ -24,7 +24,9 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final, Protocol, runtime_checkable
+from typing import Any, Final, Protocol, cast, runtime_checkable
+
+from tallyport.branding import Identity
 
 log = logging.getLogger(__name__)
 
@@ -154,10 +156,10 @@ class Incoming:
     path: str
     interface: str
     member: str
-    args: tuple
+    args: tuple[object, ...]
 
 
-Reply = tuple[str, tuple]  # (signature, body); None means "no reply"
+Reply = tuple[str, Any]  # (signature, payload); None means "no reply"
 Dispatch = Callable[[Incoming], "Reply | None"]
 
 
@@ -166,7 +168,7 @@ Dispatch = Callable[[Incoming], "Reply | None"]
 # the body bytes directly; `serial` stays the connection's (see _wire_message).
 
 
-def _value_type(sig: str):
+def _value_type(sig: str) -> Any:
     """The D-Bus type for one variant's signature, struct signatures included."""
     from jeepney.low_level import parse_signature
 
@@ -177,15 +179,21 @@ def _value_type(sig: str):
     return parse_signature(list(f"({sig})"))
 
 
-def _variant_bytes(variant: tuple[str, object], pos: int, endianness, fds=None) -> bytes:
+def _variant_bytes(
+    variant: tuple[str, object], pos: int, endianness: object, fds: object = None
+) -> bytes:
     from jeepney.low_level import simple_types
 
     sig, value = variant
     sig_buf = simple_types["g"].serialise(sig, pos, endianness, fds=fds)
-    return sig_buf + _value_type(sig).serialise(value, pos + len(sig_buf), endianness, fds=fds)
+    return bytes(
+        sig_buf + _value_type(sig).serialise(value, pos + len(sig_buf), endianness, fds=fds)
+    )
 
 
-def _props_bytes(values: dict[str, tuple[str, object]], pos: int, endianness, fds=None) -> bytes:
+def _props_bytes(
+    values: dict[str, tuple[str, object]], pos: int, endianness: object, fds: object = None
+) -> bytes:
     """An a{sv} body, byte-identical to what jeepney's Array would emit — except
     the variants may hold structs (jeepney's Variant cannot serialise those)."""
     from jeepney.low_level import padding, simple_types
@@ -203,7 +211,7 @@ def _props_bytes(values: dict[str, tuple[str, object]], pos: int, endianness, fd
         var_buf = _variant_bytes(variant, cur + len(key_buf), endianness, fds=fds)
         data += key_buf + var_buf
         cur += len(key_buf) + len(var_buf)
-    return (
+    return bytes(
         b"\0" * pad1
         + simple_types["u"].serialise(len(data), pos + pad1, endianness, fds=fds)
         + b"\0" * pad2
@@ -214,8 +222,8 @@ def _props_bytes(values: dict[str, tuple[str, object]], pos: int, endianness, fd
 def _signal_props_bytes(
     payload: tuple[str, dict[str, tuple[str, object]], list[str]],
     pos: int,
-    endianness,
-    fds=None,
+    endianness: object,
+    fds: object = None,
 ) -> bytes:
     """The PropertiesChanged body: interface, changed variants, invalidated names."""
     from jeepney.low_level import parse_signature, simple_types
@@ -227,7 +235,7 @@ def _signal_props_bytes(
     vals_buf = _props_bytes(values, cur, endianness, fds=fds)
     cur += len(vals_buf)
     inv_buf = parse_signature(list("as")).serialise(invalidated, cur, endianness, fds=fds)
-    return iface_buf + vals_buf + inv_buf
+    return bytes(iface_buf + vals_buf + inv_buf)
 
 
 # The dbusmenu wire formats: a GetLayout reply is (uia{sv}av) — an array of
@@ -237,9 +245,11 @@ def _signal_props_bytes(
 # aligns every struct and dict entry to 8, whatever their contents align to.
 
 MENU_NODE_SIG: Final = "(ia{sv}av)"
+MenuProps = dict[str, object]
+MenuNode = tuple[int, MenuProps, list["MenuNode"]]
 
 
-def _menu_props(props: dict) -> dict[str, tuple[str, object]]:
+def _menu_props(props: MenuProps) -> dict[str, tuple[str, object]]:
     """Plain property values to (signature, value) pairs; bool before int."""
     out: dict[str, tuple[str, object]] = {}
     for name, value in props.items():
@@ -252,7 +262,9 @@ def _menu_props(props: dict) -> dict[str, tuple[str, object]]:
     return out
 
 
-def _variants_bytes(variants: list, pos: int, endianness, fds=None) -> bytes:
+def _variants_bytes(
+    variants: list[MenuNode], pos: int, endianness: object, fds: object = None
+) -> bytes:
     """An av of menu nodes: each element is a variant wrapping a node struct.
 
     Elements are serialised at their absolute positions: the array data start
@@ -268,14 +280,14 @@ def _variants_bytes(variants: list, pos: int, endianness, fds=None) -> bytes:
         node_buf = _node_bytes(node, cur + len(sig_buf), endianness, fds=fds)
         data += sig_buf + node_buf
         cur += len(sig_buf) + len(node_buf)
-    return (
+    return bytes(
         b"\0" * pad
         + simple_types["u"].serialise(len(data), pos + pad, endianness, fds=fds)
         + bytes(data)
     )
 
 
-def _node_bytes(node: tuple, pos: int, endianness, fds=None) -> bytes:
+def _node_bytes(node: MenuNode, pos: int, endianness: object, fds: object = None) -> bytes:
     """One menu node: (id, plain properties, child nodes); structs align to 8."""
     from jeepney.low_level import padding, simple_types
 
@@ -286,20 +298,28 @@ def _node_bytes(node: tuple, pos: int, endianness, fds=None) -> bytes:
     cur += len(id_buf)
     props_buf = _props_bytes(_menu_props(props), cur, endianness, fds=fds)
     cur += len(props_buf)
-    return b"\0" * pad + id_buf + props_buf + _variants_bytes(children, cur, endianness, fds=fds)
+    return bytes(
+        b"\0" * pad + id_buf + props_buf + _variants_bytes(children, cur, endianness, fds=fds)
+    )
 
 
-def _layout_bytes(layout: tuple, pos: int, endianness, fds=None) -> bytes:
+def _layout_bytes(
+    layout: tuple[int, MenuNode], pos: int, endianness: object, fds: object = None
+) -> bytes:
     """A GetLayout reply body: revision then the root node, for u(ia{sv}av)."""
     from jeepney.low_level import padding, simple_types
 
     revision, root = layout
     pad = padding(pos, 8)  # the outer struct aligns to 8
     rev_buf = simple_types["u"].serialise(revision, pos + pad, endianness, fds=fds)
-    return b"\0" * pad + rev_buf + _node_bytes(root, pos + pad + len(rev_buf), endianness, fds=fds)
+    return bytes(
+        b"\0" * pad + rev_buf + _node_bytes(root, pos + pad + len(rev_buf), endianness, fds=fds)
+    )
 
 
-def _group_props_bytes(entries: list, pos: int, endianness, fds=None) -> bytes:
+def _group_props_bytes(
+    entries: list[tuple[int, MenuProps]], pos: int, endianness: object, fds: object = None
+) -> bytes:
     """A GetGroupProperties reply body: one (id, plain properties) struct per item.
 
     The spec's array length excludes the padding after the length prefix (and
@@ -321,7 +341,7 @@ def _group_props_bytes(entries: list, pos: int, endianness, fds=None) -> bytes:
         stream += id_buf + props_buf
         counted += id_buf + props_buf
         cur += epad + len(id_buf) + len(props_buf)
-    return (
+    return bytes(
         b"\0" * pad
         + simple_types["u"].serialise(len(counted), pos + pad, endianness, fds=fds)
         + bytes(stream)
@@ -331,13 +351,13 @@ def _group_props_bytes(entries: list, pos: int, endianness, fds=None) -> bytes:
 def _wire_message(
     msg_type: int,
     signature: str,
-    payload: object,
-    reply_to=None,
+    payload: Any,
+    reply_to: Any = None,
     *,
     path: str | None = None,
     interface: str | None = None,
     member: str | None = None,
-):
+) -> Any:
     """A Message whose variant body serialises correctly (jeepney's Variant can't).
 
     `signature` is "v" (payload: one variant), "a{sv}" (payload: a dict of
@@ -363,8 +383,8 @@ def _wire_message(
         if sender is not None:
             header.fields[HeaderFields.destination] = sender
 
-    class Wire(Message):
-        def serialise(self, serial=None, fds=None) -> bytes:
+    class Wire(Message):  # type: ignore[misc]  # jeepney is untyped: Message is Any
+        def serialise(self, serial: object = None, fds: object = None) -> bytes:
             endian = self.header.endianness
             if signature == "v":
                 body_buf = _variant_bytes(payload, 0, endian, fds=fds)
@@ -378,7 +398,7 @@ def _wire_message(
                 body_buf = _signal_props_bytes(payload, 0, endian, fds=fds)
             self.header.body_length = len(body_buf)
             header_buf = self.header.serialise(serial=serial)
-            return header_buf + b"\0" * padding(len(header_buf), 8) + body_buf
+            return bytes(header_buf + b"\0" * padding(len(header_buf), 8) + body_buf)
 
     return Wire(header, payload)
 
@@ -390,8 +410,14 @@ class TrayBus(Protocol):
     def open(self) -> None: ...
     def request_name(self, name: str) -> bool: ...
     def call(
-        self, dest: str, path: str, interface: str, member: str, signature: str, body: tuple
-    ) -> tuple: ...
+        self,
+        dest: str,
+        path: str,
+        interface: str,
+        member: str,
+        signature: str,
+        body: tuple[object, ...],
+    ) -> tuple[object, ...]: ...
     def emit_props(
         self, path: str, interface: str, member: str, values: dict[str, tuple[str, object]]
     ) -> None: ...
@@ -407,8 +433,8 @@ class JeepneyBus:
     def __init__(self, bus: str = "SESSION", *, timeout_s: float = 10.0) -> None:
         self._bus = bus
         self._timeout = timeout_s
-        self._conn = None
-        self._proxy = None
+        self._conn: Any = None
+        self._proxy: Any = None
 
     def open(self) -> None:
         from jeepney.bus_messages import message_bus
@@ -422,15 +448,21 @@ class JeepneyBus:
         return bool(self._proxy.RequestName(name, 0)[0] == 1)
 
     def call(
-        self, dest: str, path: str, interface: str, member: str, signature: str, body: tuple
-    ) -> tuple:
+        self,
+        dest: str,
+        path: str,
+        interface: str,
+        member: str,
+        signature: str,
+        body: tuple[object, ...],
+    ) -> tuple[object, ...]:
         from jeepney import new_method_call
         from jeepney.wrappers import DBusAddress, unwrap_msg
 
         msg = new_method_call(
             DBusAddress(path, bus_name=dest, interface=interface), member, signature, body
         )
-        return unwrap_msg(self._conn.send_and_get_reply(msg, timeout=self._timeout))
+        return tuple(unwrap_msg(self._conn.send_and_get_reply(msg, timeout=self._timeout)))
 
     def emit_props(
         self, path: str, interface: str, member: str, values: dict[str, tuple[str, object]]
@@ -629,7 +661,7 @@ class TrayApp:
 
     def __init__(
         self,
-        ident,
+        ident: Identity,
         *,
         bus: TrayBus,
         on_activate: Callable[[], None] | None = None,
@@ -747,14 +779,14 @@ class TrayApp:
         raise TrayError(f"no StatusNotifierWatcher responded: {last}")
 
     # --- the context menu -------------------------------------------------------------------
-    def menu_layout(self) -> tuple:
+    def menu_layout(self) -> tuple[int, MenuNode]:
         """The menu as (revision, root node): Open dashboard, a separator, Quit."""
-        children = [
+        children: list[MenuNode] = [
             (_MENU_OPEN_ID, {"label": "Open Dashboard"}, []),
             (_MENU_SEP_ID, {"type": "separator"}, []),
             (_MENU_QUIT_ID, {"label": "Quit"}, []),
         ]
-        root = (MENU_ROOT_ID, {"children-display": "submenu"}, children)
+        root: MenuNode = (MENU_ROOT_ID, {"children-display": "submenu"}, children)
         return (MENU_REVISION, root)
 
     def _menu_clicked(self, item_id: int) -> None:
@@ -770,18 +802,19 @@ class TrayApp:
         if msg.member == "GetLayout":
             return ("u(ia{sv}av)", self.menu_layout())
         if msg.member == "GetGroupProperties":
-            ids = msg.args[0] if msg.args else ()
+            ids = cast("list[object]", msg.args[0] if msg.args else ())
             return ("a(ia{sv})", [(item_id, {"children-display": "submenu"}) for item_id in ids])
         if msg.member == "Event":
             item_id, event_id = (*msg.args, 0, "")[:2]
             if event_id == "clicked":
-                self._menu_clicked(int(item_id))
+                self._menu_clicked(cast(int, item_id))
             return ("", ())
         if msg.member == "EventGroup":
-            for event in msg.args[0] if msg.args else ():
+            events = cast("list[tuple[object, ...]]", msg.args[0] if msg.args else ())
+            for event in events:
                 item_id, event_id = event[0], event[1]
                 if event_id == "clicked":
-                    self._menu_clicked(int(item_id))
+                    self._menu_clicked(cast(int, item_id))
             return ("", ())
         return ("", ())  # Open/Close: there are no submenus to open or close
 
@@ -793,8 +826,12 @@ class TrayApp:
         if msg.interface == PROPERTIES_INTERFACE:
             if msg.member == "Get":
                 iface, prop = (*msg.args, "", "")[:2]
-                value = self.properties().get(prop) if iface == ITEM_INTERFACE else None
-                return ("v", (self._variant(prop, value),) if value is not None else (("s", ""),))
+                prop_name = cast(str, prop)
+                value = self.properties().get(prop_name) if iface == ITEM_INTERFACE else None
+                return (
+                    "v",
+                    (self._variant(prop_name, value),) if value is not None else (("s", ""),),
+                )
             if msg.member == "GetAll":
                 props = self.properties()
                 return ("a{sv}", {k: self._variant(k, v) for k, v in props.items()})
