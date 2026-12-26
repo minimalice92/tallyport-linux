@@ -5,6 +5,7 @@ registration, with a fake scheduler (no systemd, no display needed)."""
 from __future__ import annotations
 
 import datetime as dt
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +70,8 @@ def test_write_wrapper_is_executable(tmp_path: Path, monkeypatch: pytest.MonkeyP
     path = schedule.write_wrapper(identity(), python="/bin/sh")
     assert path == tmp_path / identity().app_id / "sync-worker.sh"
     assert path.read_text(encoding="utf-8").startswith("#!/bin/sh")
-    assert path.stat().st_mode & 0o700 == 0o700
+    if sys.platform == "linux":  # Windows keeps no executable bit
+        assert path.stat().st_mode & 0o700 == 0o700
 
 
 def test_parse_times_text_sorts_and_dedupes() -> None:

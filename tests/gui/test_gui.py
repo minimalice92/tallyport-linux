@@ -4,6 +4,7 @@ lane has no display, so these run only where someone asks for them."""
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -11,6 +12,9 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+if importlib.util.find_spec("PySide6") is None:  # PySide6 is Linux-only
+    pytest.skip("PySide6 is not installed", allow_module_level=True)
 
 import datetime as dt
 
