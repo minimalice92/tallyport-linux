@@ -29,7 +29,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
-from tallyport import __version__
+from tallyport import __version__, platform
 from tallyport.backup import format as fmt
 from tallyport.backup.format import (
     BackupCorrupt,
@@ -447,26 +447,15 @@ class SqlBackupService:
             conn.close()
 
     def _check_not_busy(self) -> None:
-        """Rename each live file to a probe name and back. Windows refuses the rename
-        while any process (SQLite included) has the file open, so this finds a
-        running tray or worker before anything changes."""
+        """Ask the platform whether any live file is in use: a rename probe on
+        Windows (refused while a handle lives), a SQLite lock probe on Linux, so a
+        running tray or worker is found before anything changes."""
         for side in _SIDE_FILES:
             live = Path(str(self.db_path) + side)
             if not live.exists():
                 continue
-            probe = live.with_name(live.name + ".busy-check")
-            try:
-                live.replace(probe)
-            except OSError:
-                raise RestoreBusy("the database is in use; close the app and try again") from None
-            for attempt in range(20):
-                try:
-                    probe.replace(live)
-                    break
-                except OSError:
-                    if attempt == 19:
-                        raise
-                    time.sleep(0.05)
+            if platform.database_in_use(live):
+                raise RestoreBusy("the database is in use; close the app and try again")
 
     def _live_key(self) -> bytes:
         """The key the restored database will use (rotation-aware, lane B's dbkey).

@@ -17,7 +17,6 @@ from collections.abc import Sequence
 from tallyport import branding
 from tallyport.contracts.platform import SecretStore, SecretUnavailable
 from tallyport.secrets.keys import import_env_keys
-from tallyport.secrets.wincred import WinCredStore
 
 
 def _state(store: SecretStore, target: str) -> str:
@@ -36,7 +35,9 @@ def main(argv: Sequence[str] | None = None, store: SecretStore | None = None) ->
     args = parser.parse_args(argv)
 
     ident = branding.identity()
-    store = store or WinCredStore(ident)
+    from tallyport.platform import make_secret_store
+
+    store = store or make_secret_store(ident)
     if args.command == "import-env-keys":
         stored = import_env_keys(store, identity=ident, overwrite=args.overwrite)
         print("stored the Sandbox keys" if stored else "nothing stored (absent or already stored)")

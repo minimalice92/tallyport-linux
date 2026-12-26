@@ -2,12 +2,22 @@
 # Project metadata and tool configuration. Dependencies are locked with hashes in
 # requirements/*.txt (pip-tools); this file does not declare them.
 
+# Build metadata for the platform-neutral artifacts (the Linux lane builds a wheel
+# and an sdist). The console script is the CLI; runtime dependencies stay in the
+# locked requirements and install beside the wheel with pip --require-hashes.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "tallyport"
 version = "0.9.1"
 description = "Keeps an encrypted local copy of your bank data current through Plaid."
 license = "Apache-2.0"
 requires-python = ">=3.14,<3.15"
+
+[project.scripts]
+tallyport = "tallyport.cli.main:main"
 
 [tool.ruff]
 target-version = "py314"
@@ -37,6 +47,12 @@ python_version = "3.14"
 strict = true
 mypy_path = "src"
 packages = ["tallyport"]
+
+# jeepney (the session bus) ships no stubs; its calls are Any and the tray's
+# wire-format code is typed around them, the way windows.py treats pywin32.
+[[tool.mypy.overrides]]
+module = ["jeepney", "jeepney.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

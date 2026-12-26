@@ -4,6 +4,10 @@ need standard input and output.
 
     <cli> mcp                     the MCP server over stdio (MCP clients launch this)
     <cli> mcp-http                the MCP server over Streamable HTTP (the tray runs it)
+    <cli> tray                    the Linux tray presence (SNI icon, dashboard on click)
+    <cli> autostart enable|disable  the tray at login (XDG autostart folder, Linux)
+    <cli> keys status|set [...]     the Plaid keys in the secret store (prompts)
+    <cli> notify SUMMARY [--body]   one desktop notification (Linux)
     <cli> query "SQL" [...]       read-only SQL over the views (tallyport.reader.cli)
     <cli> describe [NAME]         what a view and its columns mean
     <cli> views                   the view names
@@ -15,12 +19,14 @@ else runs, and the protocol writes to the original stream's buffer (rule 24).
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import BinaryIO, Final, TextIO
+from types import FrameType
+from typing import Any, BinaryIO, Final, TextIO
 
 from tallyport.branding import Identity, identity
 from tallyport.contracts.platform import SecretStore
@@ -62,19 +68,295 @@ class _Sink:
 def _usage(ident: Identity) -> str:
     prog = ident.exe_cli.removesuffix(".exe")
     return (
-        f"usage: {prog} {{mcp,mcp-http,query,describe,views}} ...\n"
+        f"usage: {prog} {{mcp,mcp-http,tray,autostart,keys,notify,query,describe,views}} ...\n"
         "  mcp                  serve the read-only MCP server over stdio\n"
         "  mcp-http             serve it over Streamable HTTP until stopped (the tray runs this)\n"
+        "  tray                 the Linux tray presence: icon, dashboard on click, menu with Quit\n"
+        "  autostart enable|disable  run the tray at login (XDG autostart folder, Linux)\n"
+        "  keys status|set       the Plaid keys in the secret store (prompts, never arguments)\n"
+        "  notify SUMMARY [--body TEXT]  one desktop notification (Linux)\n"
         '  query "SQL"          read-only SQL over the views (see query --help)\n'
         "  describe [NAME]      what a view and its columns mean\n"
         "  views                list the views\n"
     )
 
 
-def _default_store(ident: Identity) -> SecretStore:
-    from tallyport.secrets.wincred import WinCredStore  # Windows-only import, kept late
+TRAY_POLL_S: Final = 0.25
 
-    return WinCredStore(ident)
+
+def _run_tray(
+    args: Sequence[str],
+    *,
+    ident: Identity,
+    local_appdata: str | None,
+    stop: threading.Event | None,
+    err: TextIO,
+) -> int:
+    """The Linux tray presence: the MCP HTTP child plus an SNI tray icon.
+
+    The icon opens the dashboard on click; the context menu's Quit item ends
+    the tray, as do Ctrl+C, the quit signal file and the `stop` event.
+    Windows keeps the wx tray (tallyport.ui): no SNI there.
+    """
+    if sys.platform != "linux":
+        err.write("tray is Linux-only: on Windows the tray is the wx app (the ui module)\n")
+        return EXIT_USAGE
+    if args:
+        err.write("tray takes no arguments\n")
+        return EXIT_USAGE
+
+    from tallyport.mcp import child as child_mod
+    from tallyport.platform.linux import FileLock, state_dir
+    from tallyport.platform.sni import JeepneyBus, TrayApp, TrayError
+    from tallyport.ui.platform import QuitSignal
+
+    lock = FileLock(state_dir(ident) / "tray.lock")
+    if not lock.acquire():
+        err.write("another tray is already running\n")
+        return EXIT_OK
+    stop_event = stop if stop is not None else threading.Event()
+    quit_signal = QuitSignal(ident, create=True)
+    bus = JeepneyBus()
+    child = child_mod.HttpChild(ident=ident, local_appdata=local_appdata)
+
+    def open_dashboard() -> None:
+        port = child.port
+        if port is None:
+            log.warning("dashboard not up yet; click ignored")
+            return
+        import webbrowser
+
+        webbrowser.open(f"http://127.0.0.1:{port}/")
+
+    app = TrayApp(ident, bus=bus, on_activate=open_dashboard, on_quit=stop_event.set)
+
+    def watch() -> None:
+        """Mirror the child into the icon: status, state colour and the URL."""
+        applied: tuple[str | None, str] = (None, "")
+        was_up = False
+        notified = False
+        while not stop_event.is_set():
+            if quit_signal.is_set():
+                stop_event.set()
+                return
+            port = child.port
+            status = "Active" if port is not None else "Passive"
+            if port is not None:
+                text = f"Dashboard: http://127.0.0.1:{port}/"
+                was_up, notified = True, False
+                app.set_state("ok")
+            else:
+                text = "starting\u2026"
+                if was_up and not child.running:
+                    # the dashboard came up once and is gone now: red, and say so once
+                    text = "dashboard stopped unexpectedly"
+                    app.set_state("error")
+                    if not notified:
+                        notified = True
+                        try:
+                            from tallyport.platform.notify import notify
+
+                            notify(
+                                bus,
+                                ident=ident,
+                                summary=f"{ident.display_name} dashboard stopped",
+                                body=(
+                                    "The local dashboard is not running. "
+                                    "Restart the tray to bring it back."
+                                ),
+                            )
+                        except Exception as ex:
+                            log.warning("desktop notification failed: %s", type(ex).__name__)
+                else:
+                    app.set_state("ok")
+            if status != applied[0] or text != applied[1]:
+                app.set_status(status)
+                app.set_tooltip(ident.display_name, text)
+                applied = (status, text)
+            stop_event.wait(TRAY_POLL_S)
+
+    import signal
+
+    def _stop(signum: int, frame: object) -> None:
+        stop_event.set()
+
+    # signal.signal's handler union is private in typeshed (_HANDLER); spell it out.
+    Handler = Callable[[int, FrameType | None], Any] | int | signal.Handlers | None
+    previous: dict[signal.Signals, Handler] = {}
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(ValueError, OSError):  # not the main thread: skip
+            previous[sig] = signal.signal(sig, _stop)
+    watcher = threading.Thread(target=watch, name="tray-watch", daemon=True)
+    try:
+        try:
+            app.start()
+        except TrayError as ex:
+            log.error("tray could not start: %s", ex)
+            return EXIT_INTERNAL
+        child.start()
+        watcher.start()
+        log.info("tray running: click the icon for the dashboard")
+        app.run(stop_event)
+        return EXIT_OK
+    finally:
+        stop_event.set()
+        for sig, handler in previous.items():
+            if handler is not None:
+                signal.signal(sig, handler)
+        child.stop()
+        bus.close()
+        lock.release()
+
+
+def _run_autostart(
+    args: Sequence[str],
+    *,
+    ident: Identity,
+    directory: Path | None,
+    out: TextIO,
+    err: TextIO,
+) -> int:
+    """`autostart enable|disable`: the tray in the XDG autostart folder (Linux only).
+
+    The entry runs `env PYTHONPATH=<src> <python> -m tallyport.cli tray`, the same
+    command the tray runs by hand from a checkout, so nothing needs installing.
+    """
+    if sys.platform != "linux":
+        err.write("autostart is Linux-only: on Windows the installer offers startup\n")
+        return EXIT_USAGE
+    if len(args) != 1 or args[0] not in ("enable", "disable"):
+        err.write("usage: autostart enable|disable\n")
+        return EXIT_USAGE
+    from tallyport.platform import autostart
+
+    if args[0] == "enable":
+        path = autostart.enable(ident, directory=directory)
+        out.write(f"the tray will start at login: {path}\n")
+    elif autostart.disable(ident, directory=directory):
+        out.write("removed the startup entry\n")
+    else:
+        out.write("no startup entry was installed\n")
+    return EXIT_OK
+
+
+def _run_keys(
+    args: Sequence[str],
+    *,
+    store: SecretStore,
+    ident: Identity,
+    out: TextIO,
+    err: TextIO,
+) -> int:
+    """`keys status|set`: the Plaid keys in the platform secret store.
+
+    `set` prompts for the client ID and secret — never arguments, so secrets stay
+    off the command line and out of the shell history — and writes them to the
+    store's client-id and secret targets. An existing value is replaced only after
+    an explicit yes, and both targets are written together or not at all.
+    """
+    import getpass
+
+    if not args or args[0] not in ("status", "set"):
+        err.write("usage: keys status|set [--environment sandbox|production]\n")
+        return EXIT_USAGE
+    if args[0] == "status":
+        rows = (
+            ("client id", ident.cred_client_id),
+            ("sandbox secret", ident.cred_secret("sandbox")),
+            ("production secret", ident.cred_secret("production")),
+            ("database key", ident.cred_db_key),
+        )
+        for label, target in rows:
+            try:
+                value = store.get(target)
+            except Exception:  # unreadable is a state too: say so, never leak
+                out.write(f"{label}: unreadable\n")
+                continue
+            out.write(f"{label}: {'set' if value else 'not set'}\n")
+        return EXIT_OK
+
+    options = args[1:]
+    environment = ""
+    if options:
+        if len(options) == 2 and options[0] == "--environment":
+            environment = options[1]
+        else:
+            err.write("usage: keys set [--environment sandbox|production]\n")
+            return EXIT_USAGE
+    if not environment:
+        environment = input("Environment (sandbox/production): ").strip()
+    if environment not in ("sandbox", "production"):
+        err.write("environment must be sandbox or production\n")
+        return EXIT_USAGE
+    client_id = input("Plaid client ID: ").strip()
+    secret = getpass.getpass("Plaid secret: ").strip()
+    if not client_id or not secret:
+        err.write("keys set needs a client ID and a secret\n")
+        return EXIT_USAGE
+    targets = ((ident.cred_client_id, client_id), (ident.cred_secret(environment), secret))
+    for target, _ in targets:
+        try:
+            existing = store.get(target)
+        except Exception:
+            existing = None
+        if existing:
+            answer = input(f"{target} already has a value; overwrite? [y/N] ").strip().lower()
+            if answer != "y":
+                err.write(f"{target} already set; nothing written\n")
+                return EXIT_OK
+    for target, value in targets:
+        store.set(target, value)
+    out.write(f"stored the client ID and the {environment} secret\n")
+    return EXIT_OK
+
+
+def _run_notify(args: Sequence[str], *, ident: Identity, out: TextIO, err: TextIO) -> int:
+    """`notify SUMMARY [--body TEXT]`: one freedesktop desktop notification (Linux).
+
+    Opens the session bus for the call and closes it again; a missing bus or
+    notification server is a reported failure, not a crash.
+    """
+    if sys.platform != "linux":
+        err.write("notify is Linux-only: on Windows the tray notifies through wx\n")
+        return EXIT_USAGE
+    summary = ""
+    body = ""
+    i = 0
+    while i < len(args):
+        if args[i] == "--body" and i + 1 < len(args):
+            body = args[i + 1]
+            i += 2
+        elif summary:
+            err.write("notify takes one summary and at most --body TEXT\n")
+            return EXIT_USAGE
+        else:
+            summary = args[i]
+            i += 1
+    if not summary:
+        err.write("usage: notify SUMMARY [--body TEXT]\n")
+        return EXIT_USAGE
+    from tallyport.platform.notify import notify
+    from tallyport.platform.sni import JeepneyBus
+
+    bus = JeepneyBus()
+    try:
+        bus.open()
+        notify(bus, ident=ident, summary=summary, body=body)
+    except Exception:
+        log.exception("notification failed")
+        err.write("could not send the notification: no session bus or notification server?\n")
+        return EXIT_INTERNAL
+    finally:
+        with contextlib.suppress(Exception):
+            bus.close()
+    out.write("notification sent\n")
+    return EXIT_OK
+
+
+def _default_store(ident: Identity) -> SecretStore:
+    from tallyport.platform import make_secret_store  # platform import, kept late
+
+    return make_secret_store(ident)
 
 
 def main(
@@ -89,6 +371,7 @@ def main(
     out: TextIO | None = None,
     err: TextIO | None = None,
     stop: threading.Event | None = None,
+    autostart_dir: Path | None = None,
 ) -> int:
     ident = ident or identity()
     args = list(sys.argv[1:] if argv is None else argv)
@@ -137,6 +420,32 @@ def main(
                 stop=stop,
                 instance=instances[0] if instances else "",
             )
+        if command == "tray":
+            return _run_tray(
+                args[1:],
+                ident=ident,
+                local_appdata=local_appdata,
+                stop=stop,
+                err=err or sys.stderr,
+            )
+        if command == "autostart":
+            return _run_autostart(
+                args[1:],
+                ident=ident,
+                directory=autostart_dir,
+                out=out or sys.stdout,
+                err=err or sys.stderr,
+            )
+        if command == "keys":
+            return _run_keys(
+                args[1:],
+                store=the_store,
+                ident=ident,
+                out=out or sys.stdout,
+                err=err or sys.stderr,
+            )
+        if command == "notify":
+            return _run_notify(args[1:], ident=ident, out=out or sys.stdout, err=err or sys.stderr)
         if command in READER_COMMANDS:
 
             def factory() -> SqlReader:

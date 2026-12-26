@@ -50,7 +50,7 @@ from tallyport.contracts.storage import ItemUpdate, Rebuilder
 from tallyport.contracts.worker import AccountMatch, BankStatus, RunResult, Trigger
 from tallyport.link.page import DEFAULT_TEXT
 from tallyport.link.session import LocalLinkSession
-from tallyport.platform.windows import FileLock, migration_lock_path
+from tallyport.platform import make_file_lock, migration_lock_path
 from tallyport.products import ACCOUNTS, REGISTRY
 from tallyport.providers.direct import DirectProvider
 from tallyport.secrets import dbkey
@@ -106,10 +106,11 @@ def direct_provider(environment: Environment, plaid: secret_keys.PlaidKeys) -> D
 
 
 def secret_store(identity: Identity) -> SecretStore:
-    """The real store: Credential Manager under the app's own targets (rule 4)."""
-    from tallyport.secrets.wincred import WinCredStore  # Windows-only import, kept late
+    """The real store: Credential Manager on Windows, Secret Service on Linux
+    (rule 4), under the app's own targets."""
+    from tallyport.platform import make_secret_store  # platform import, kept late
 
-    return WinCredStore(identity)
+    return make_secret_store(identity)
 
 
 def link_text(key: str) -> str:
@@ -157,7 +158,7 @@ def open_app_database(
     try:
         migrator = SqlMigrator(conn, __version__)
         if _needs_migrator(migrator):
-            lock = FileLock(migration_lock_path(identity, local_appdata))
+            lock = make_file_lock(migration_lock_path(identity, local_appdata))
             if not lock.acquire(lock_wait_s):
                 raise MigrationBusy("another process is migrating the database")
             try:

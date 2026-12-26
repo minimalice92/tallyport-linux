@@ -109,7 +109,12 @@ def test_wrong_key_and_unavailable_vault(tmp_path: Path) -> None:
 
 
 def test_default_path_comes_from_identity(tmp_path: Path, monkeypatch: Any) -> None:
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    import sys
+
+    if sys.platform == "win32":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    else:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     store = MemorySecretStore()
     open_database(store, create=True).close()
     assert IDENT.database_path().exists()

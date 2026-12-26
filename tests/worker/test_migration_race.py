@@ -143,11 +143,11 @@ def test_apply_pending_rechecks_under_the_write_lock(
 def test_migration_lock_held_elsewhere_means_busy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tallyport.platform.windows import FileLock, migration_lock_path
+    from tallyport.platform import make_file_lock, migration_lock_path
 
     store, appdata = MemorySecretStore(), str(tmp_path / "appdata")
     _schema_1(store, appdata, monkeypatch)
-    other = FileLock(migration_lock_path(IDENT, appdata))
+    other = make_file_lock(migration_lock_path(IDENT, appdata))
     assert other.acquire()
     try:
         with pytest.raises(wiring.MigrationBusy):

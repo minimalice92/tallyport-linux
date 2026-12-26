@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# Linux packaging lane for the port: a wheel and an sdist, the platform-neutral
+# artifacts. The Windows installer stays the release asset; Linux releases are
+# source plus this wheel until deb/AppImage land. Actions pinned by commit SHA,
+# as everywhere else here.
+name: Linux package
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/linux-package.yml"
+      - "pyproject.toml"
+      - "src/**"
+  push:
+    branches: [master, "bionic/**"]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+
+      - name: Build the wheel and sdist
+        run: |
+          python -m pip install --upgrade build
+          python -m build
+
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum ./* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-dist
+          path: dist/

@@ -277,7 +277,10 @@ def test_paths(identity: Identity) -> None:
     for state in ("ok", "syncing", "warning", "error"):
         assert tray_icon_path(state).is_file()
     lnk = start_menu_shortcut(identity, "C:/Users/x/AppData/Roaming")
-    assert lnk.name == "Test App.lnk" and lnk.parent.name == "Programs"
+    if sys.platform == "win32":
+        assert lnk is not None and lnk.name == "Test App.lnk" and lnk.parent.name == "Programs"
+    else:
+        assert lnk is None  # Linux notifications ride wx over D-Bus
     assert quit_event_name(identity) == "Local\\uitest-quit"
 
 

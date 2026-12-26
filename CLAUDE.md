@@ -66,7 +66,7 @@ The plan's "Parallel execution" section defines nine lanes (A Data, B Secrets, C
 
 - Installs per user (no admin rights; data in the user's own AppData; scheduled task under that user). Targets Windows 10 22H2 and 11, Home and Pro. Home has no BitLocker, Hyper-V or Windows Sandbox, so nothing may depend on them; clean-install tests use VirtualBox.
 - Python 3.14, 64-bit (3.12 gets no more Windows binary releases). Plaid client: `plaid-python` 48.x, the new SDK. GUI: wxPython (native Win32 controls, one Properties-style tabbed window). Database: SQLCipher via `sqlcipher3-wheels` (raw-key `PRAGMA key`, WAL, 5 s busy timeout). Secrets: the Windows credential API through `pywin32` (`win32cred`), target names `<app-id>/...` exactly as the plan lists them, with `<app-id>` from the branding module, shared with the installer's `credhelper.dll`. Build: PyInstaller one-file, one packed .exe each for the tray app, the worker and `tallyport-cli` (D10); the CLI is a console build because MCP over stdio and `query` need standard input and output, with icon and version info embedded; the worker is built windowed (no console) because Task Scheduler runs it. Installer: Inno Setup. CI: GitHub Actions on a Windows runner.
-- Scheduling (D1, D5): Windows Task Scheduler runs `worker.exe sync` at 00:00, 06:00, 12:00 and 18:00 local time by default, plus at logon and on wake, with "run as soon as possible after a missed start". The tray app triggers the same worker; a named mutex plus a database lock allow one sync at a time.
+- Scheduling (D1, D5): Windows Task Scheduler runs `worker.exe sync` at 00:00, 06:00, 12:00 and 18:00 local time by default, plus at logon and on wake, with "run as soon as possible after a missed start". On Linux, systemd user timers run the same worker at the same times, with `Persistent=true` covering missed starts. The tray app triggers the same worker; a named mutex plus a database lock allow one sync at a time.
 
 ## Commands
 
@@ -74,6 +74,7 @@ Fill these in during M0 and keep them current:
 
 - Set up: `py -3.14 -m venv .venv` then `.venv\Scripts\python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt`
 - Run tests: `.venv\Scripts\coverage run -m pytest -m "not sandbox"` then `coverage report`; lint `ruff check . && ruff format --check .`; types `mypy`; repo checks `python tools/repo_checks.py all`; licenses `python tools/licenses.py check` and `python tools/licenses.py notices --check`
+- Linux: same venv and lock (wxPython and pywin32 are Windows-only pins, secretstorage Linux-only); run the tray `PYTHONPATH=src .venv/bin/python -m tallyport.cli tray`; checks are `ruff check . && ruff format --check .` and `python -m pytest -m "not sandbox"` (what Linux CI runs; mypy and licenses stay on Windows); autostart with `python -m tallyport.cli autostart enable|disable`; `keys status|set` and `notify SUMMARY` for the secret store and desktop notifications; wheel/sdist via `python -m build` (Linux package lane)
 - Run a Sandbox sync: `python -m pytest -m sandbox` (live Sandbox Item, drift check; needs PLAID_CLIENT_ID / PLAID_SECRET), or `python spikes/plaid_sdk_spike.py`
 - Build: `TODO` (M7; the M0 spike packs with `pyinstaller --onefile --exclude-module numpy`)
 

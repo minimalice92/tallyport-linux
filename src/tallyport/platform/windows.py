@@ -31,7 +31,7 @@ from typing import Any, Final, Protocol
 
 from tallyport.branding import Identity
 from tallyport.contracts.platform import Schedule
-from tallyport.platform import task_xml
+from tallyport.platform import SchedulerError, task_xml
 
 log = logging.getLogger(__name__)
 
@@ -83,10 +83,6 @@ def current_user() -> str:
     user = os.environ.get("USERNAME") or os.getlogin()
     domain = os.environ.get("USERDOMAIN")
     return f"{domain}\\{user}" if domain else user
-
-
-class SchedulerError(Exception):
-    """schtasks failed. The message carries its exit code and output, never secrets."""
 
 
 class TaskScheduler:
@@ -376,6 +372,23 @@ def migration_lock_path(identity: Identity, local_appdata: str | None = None) ->
 
 
 # --- Process start time (start-up measurement, plan: Sync performance item 7) ----------
+
+
+def database_in_use(path: Path) -> bool:
+    """True when another process has `path` open: Windows refuses the rename while
+    any handle lives, which is what the restore busy check probes with."""
+    probe = Path(str(path) + ".busy-check")
+    try:
+        os.replace(path, probe)
+    except OSError:
+        return True
+    for _ in range(20):
+        try:
+            probe.replace(path)
+            return False
+        except OSError:
+            time.sleep(0.05)
+    return True
 
 
 def process_started_at() -> dt.datetime | None:  # pragma: no cover (real Win32)

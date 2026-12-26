@@ -34,7 +34,7 @@ from tallyport.config.settings_store import DbSettingsStore
 from tallyport.contracts.platform import SecretStore
 from tallyport.contracts.provider import PLAID_API_VERSION, Environment, Limits
 from tallyport.export.csv_export import CsvExporter
-from tallyport.platform.windows import TaskScheduler, WindowsMutex
+from tallyport.platform import make_scheduler, make_sync_mutex
 from tallyport.providers import direct
 from tallyport.reader import SqlReader, open_reader
 from tallyport.secrets import keys as secret_keys
@@ -213,12 +213,12 @@ def build_services(
         settings=settings,
         user_data=UserDataStore(conn),
         worker=worker,
-        sync_mutex=WindowsMutex(identity.mutex_sync),
+        sync_mutex=make_sync_mutex(identity),
         progress_path=identity.progress_path(local_appdata),
         cancel_path=identity.cancel_path(local_appdata),
         log_dir=identity.log_dir(local_appdata),
         limits=limits(),
-        scheduler=TaskScheduler(identity),
+        scheduler=make_scheduler(identity),
         secrets=store,
         keys=KeysAdapter(secret_keys, store, identity),
         backup=backup,

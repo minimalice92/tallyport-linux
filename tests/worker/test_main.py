@@ -169,7 +169,7 @@ class Services:
 
     def finish_interrupted_rotation(self) -> bool:
         self.calls.append("finish_rotation")
-        assert IDENT.mutex_sync in FakeMutex.held  # done under the sync mutex
+        assert IDENT in FakeMutex.held  # done under the sync mutex
         return self.rotation_pending
 
     def rotate_database_key(self) -> None:
@@ -246,7 +246,7 @@ class Services:
             raise self.record_error
 
     def purge_account(self, account_key: str) -> dict[str, int]:
-        assert IDENT.mutex_sync in FakeMutex.held  # under the sync lock
+        assert IDENT in FakeMutex.held  # under the sync lock
         if account_key not in self.accounts:
             raise AccountNotPurgeableError("unknown account")
         if self.accounts[account_key]:
@@ -269,7 +269,7 @@ class Services:
             raise self.remove_errors[item_id]
 
     def connection_ids(self) -> list[str]:
-        assert IDENT.mutex_sync in FakeMutex.held  # disconnects run under the sync lock
+        assert IDENT in FakeMutex.held  # disconnects run under the sync lock
         return list(self.connections)
 
     def delete_backups(self) -> list[str]:
@@ -377,7 +377,7 @@ def test_pause_set_during_jitter_is_honoured(h: Harness) -> None:
 
 
 def test_second_sync_is_skipped_while_one_runs(h: Harness) -> None:
-    other = FakeMutex(IDENT.mutex_sync)
+    other = FakeMutex(IDENT)
     assert other.acquire()
     assert h.run("sync", "--no-jitter") == ExitCode.SKIPPED_RUNNING
     assert h.svc.runs[1][2:] == ["skipped", "running"]
@@ -396,7 +396,7 @@ def test_skip_never_fails_when_the_database_stays_locked(
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(h.svc, "begin_run", locked)
-    other = FakeMutex(IDENT.mutex_sync)
+    other = FakeMutex(IDENT)
     assert other.acquire()
     try:
         assert h.run("sync", "--no-jitter") == ExitCode.SKIPPED_RUNNING
@@ -412,7 +412,7 @@ def test_database_lock_alone_also_blocks_and_mutex_is_released(h: Harness) -> No
     other = FakeMutex(str(sync_lock_path(IDENT, str(h.tmp))))
     assert other.acquire()
     assert h.run("sync") == ExitCode.SKIPPED_RUNNING
-    assert IDENT.mutex_sync not in FakeMutex.held
+    assert IDENT not in FakeMutex.held
     other.release()
 
 
@@ -516,7 +516,7 @@ def test_relogin_and_update_accounts(h: Harness) -> None:
 
 
 def test_connection_commands_wait_for_a_running_sync(h: Harness) -> None:
-    other = FakeMutex(IDENT.mutex_sync)
+    other = FakeMutex(IDENT)
     other.acquire()
     assert h.run("relogin", "--item", "item-a") == ExitCode.SKIPPED_RUNNING
     assert h.status()["message_key"] == wm.MessageKey.BUSY
@@ -701,7 +701,7 @@ def test_interrupted_rotation_is_settled_before_the_database_opens(h: Harness) -
 
 
 def test_interrupted_rotation_check_skipped_while_a_sync_runs(h: Harness) -> None:
-    other = FakeMutex(IDENT.mutex_sync)
+    other = FakeMutex(IDENT)
     other.acquire()
     assert h.run("status") == ExitCode.OK
     assert "finish_rotation" not in h.svc.calls
@@ -731,7 +731,7 @@ def test_rotate_key(h: Harness) -> None:
 
 
 def test_rotate_key_never_waits_for_a_sync(h: Harness) -> None:
-    other = FakeMutex(IDENT.mutex_sync)
+    other = FakeMutex(IDENT)
     other.acquire()
     assert h.run("rotate-key") == ExitCode.SKIPPED_RUNNING
     assert "rotate" not in h.svc.calls
@@ -751,7 +751,7 @@ def test_rebuild(h: Harness) -> None:
 
 
 def test_rebuild_waits_its_turn_behind_a_sync(h: Harness) -> None:
-    other = FakeMutex(IDENT.mutex_sync)
+    other = FakeMutex(IDENT)
     other.acquire()
     assert h.run("rebuild") == ExitCode.SKIPPED_RUNNING
     assert h.svc.rebuilt == []
@@ -930,7 +930,7 @@ def test_uninstall_cleanup_when_database_or_task_unavailable(h: Harness) -> None
 
 
 def test_uninstall_cleanup_waits_for_a_running_sync(h: Harness) -> None:
-    other = FakeMutex(IDENT.mutex_sync)
+    other = FakeMutex(IDENT)
     other.acquire()
     assert h.run("uninstall-cleanup", "--disconnect-banks") == ExitCode.PARTIAL
     assert h.svc.removed == []
@@ -1006,7 +1006,7 @@ def test_purge_account_refuses_included_or_unknown(h: Harness, key: str) -> None
 
 
 def test_purge_account_waits_its_turn_behind_a_sync(h: Harness) -> None:
-    other = FakeMutex(IDENT.mutex_sync)
+    other = FakeMutex(IDENT)
     other.acquire()
     assert h.run("purge-account", "--account-key", "key-x") == ExitCode.SKIPPED_RUNNING
     assert h.svc.purged == []
@@ -1017,7 +1017,7 @@ def test_a_run_left_running_by_a_killed_worker_is_closed(h: Harness) -> None:
     """A worker killed mid-run leaves its sync_runs row running, and the tray showed
     "running since" for good. The next worker that holds the locks closes it."""
     h.svc.runs[1] = ["manual", False, "running", None]  # the killed worker's run
-    other = FakeMutex(IDENT.mutex_sync)
+    other = FakeMutex(IDENT)
     assert other.acquire()
     assert h.run("sync", "--no-jitter") == ExitCode.SKIPPED_RUNNING
     assert h.svc.runs[1][2:] == ["running", None]  # without the locks: left alone

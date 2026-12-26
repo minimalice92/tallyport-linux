@@ -199,6 +199,40 @@ def test_busy_port_moves_to_the_next_free_one(master_db: Path) -> None:
         blocker.close()
 
 
+def test_bind_never_mixes_reuse_and_exclusive(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Windows: SO_EXCLUSIVEADDRUSE and SO_REUSEADDR are mutually exclusive;
+    # setting both makes bind fail with WSAEINVAL (WinError 10022). The server
+    # must set exactly one, chosen per platform.
+    class FakeSocket:
+        def __init__(self) -> None:
+            self.options: list[int] = []
+            self.address: tuple[str, int] = ("", 0)
+
+        def setsockopt(self, level: int, opt: int, value: int) -> None:
+            self.options.append(opt)
+
+        def bind(self, address: tuple[str, int]) -> None:
+            self.address = address
+
+        def getsockname(self) -> tuple[str, int]:
+            return self.address
+
+    def bind_with(exclusive: int | None) -> list[int]:
+        if exclusive is None:
+            monkeypatch.delattr(mcp_http.socket, "SO_EXCLUSIVEADDRUSE", raising=False)
+        else:
+            monkeypatch.setattr(mcp_http.socket, "SO_EXCLUSIVEADDRUSE", exclusive, raising=False)
+        server = mcp_http._HttpServer.__new__(mcp_http._HttpServer)
+        server.server_address = ("127.0.0.1", 0)
+        sock = FakeSocket()
+        server.socket = sock
+        server.server_bind()
+        return sock.options
+
+    assert bind_with(15) == [15]  # Windows-like: exclusive only
+    assert bind_with(None) == [socket.SO_REUSEADDR]  # POSIX-like: reuse only
+
+
 def test_stop_and_restart(host: mcp_http.HttpHost) -> None:
     assert host.running
     host.stop()
