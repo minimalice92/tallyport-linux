@@ -6,6 +6,7 @@ need standard input and output.
     <cli> mcp-http                the MCP server over Streamable HTTP (the tray runs it)
     <cli> tray                    the Linux tray presence (SNI icon, dashboard on click)
     <cli> autostart enable|disable  the tray at login (XDG autostart folder, Linux)
+    <cli> menu-entry enable|disable  the window in the apps menu (XDG applications folder, Linux)
     <cli> keys status|set [...]     the Plaid keys in the secret store (prompts)
     <cli> notify SUMMARY [--body]   one desktop notification (Linux)
     <cli> query "SQL" [...]       read-only SQL over the views (tallyport.reader.cli)
@@ -70,12 +71,14 @@ class _Sink:
 def _usage(ident: Identity) -> str:
     prog = ident.exe_cli.removesuffix(".exe")
     return (
-        f"usage: {prog} {{mcp,mcp-http,tray,gui,autostart,keys,notify,query,describe,views}} ...\n"
+        f"usage: {prog} {{mcp,mcp-http,tray,gui,autostart,menu-entry,"
+        "keys,notify,query,describe,views}} ...\n"
         "  mcp                  serve the read-only MCP server over stdio\n"
         "  mcp-http             serve it over Streamable HTTP until stopped (the tray runs this)\n"
         "  tray                 the Linux tray presence: icon, window on click, menu with Quit\n"
         "  gui                  the Linux window: status, connections, accounts, settings (Qt)\n"
         "  autostart enable|disable  run the tray at login (XDG autostart folder, Linux)\n"
+        "  menu-entry enable|disable  the apps-menu entry that opens the window (Linux)\n"
         "  keys status|set       the Plaid keys in the secret store (prompts, never arguments)\n"
         "  notify SUMMARY [--body TEXT]  one desktop notification (Linux)\n"
         '  query "SQL"          read-only SQL over the views (see query --help)\n'
@@ -352,6 +355,37 @@ def _run_autostart(
     return EXIT_OK
 
 
+def _run_menu_entry(
+    args: Sequence[str],
+    *,
+    ident: Identity,
+    directory: Path | None,
+    out: TextIO,
+    err: TextIO,
+) -> int:
+    """`menu-entry enable|disable`: the window's apps-menu entry (Linux only).
+
+    The entry runs `env PYTHONPATH=<src> <python> -m <pkg>.cli gui`, so the apps menu
+    opens the window straight from a checkout with nothing installed.
+    """
+    if sys.platform != "linux":
+        err.write("menu-entry is Linux-only: on Windows the installer adds the Start menu\n")
+        return EXIT_USAGE
+    if len(args) != 1 or args[0] not in ("enable", "disable"):
+        err.write("usage: menu-entry enable|disable\n")
+        return EXIT_USAGE
+    from tallyport.platform import autostart
+
+    if args[0] == "enable":
+        path = autostart.enable_menu(ident, directory=directory)
+        out.write(f"the apps-menu entry is installed: {path}\n")
+    elif autostart.disable_menu(ident, directory=directory):
+        out.write("removed the apps-menu entry\n")
+    else:
+        out.write("no apps-menu entry was installed\n")
+    return EXIT_OK
+
+
 def _run_keys(
     args: Sequence[str],
     *,
@@ -510,6 +544,7 @@ def main(
     err: TextIO | None = None,
     stop: threading.Event | None = None,
     autostart_dir: Path | None = None,
+    menu_dir: Path | None = None,
 ) -> int:
     ident = ident or identity()
     args = list(sys.argv[1:] if argv is None else argv)
@@ -580,6 +615,14 @@ def main(
                 args[1:],
                 ident=ident,
                 directory=autostart_dir,
+                out=out or sys.stdout,
+                err=err or sys.stderr,
+            )
+        if command == "menu-entry":
+            return _run_menu_entry(
+                args[1:],
+                ident=ident,
+                directory=menu_dir,
                 out=out or sys.stdout,
                 err=err or sys.stderr,
             )
