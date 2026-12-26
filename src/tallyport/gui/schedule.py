@@ -24,6 +24,7 @@ from tallyport.worker.schedule import apply_schedule, parse_times
 
 log = logging.getLogger(__name__)
 
+_PACKAGE: Final = __name__.split(".", 1)[0]  # the package, never spelled out (child.py's rule)
 WRAPPER_NAME: Final = "sync-worker.sh"
 
 
@@ -34,7 +35,7 @@ def wrapper_path(ident: Identity) -> Path:
 
 def wrapper_text(python: str) -> str:
     """The wrapper's content: the worker's scheduled sync, jitter and all."""
-    return f"#!/bin/sh\nexec {python} -m tallyport.worker sync --trigger schedule\n"
+    return f"#!/bin/sh\nexec {python} -m {_PACKAGE}.worker sync --trigger schedule\n"
 
 
 def write_wrapper(ident: Identity, *, python: str | None = None) -> Path:

@@ -60,7 +60,8 @@ def test_wrapper_text_is_the_scheduled_sync(
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     text = schedule.wrapper_text("/usr/bin/python3")
     assert text.startswith("#!/bin/sh\n")
-    assert "exec /usr/bin/python3 -m tallyport.worker sync --trigger schedule" in text
+    package = schedule.__name__.split(".")[0]
+    assert f"exec /usr/bin/python3 -m {package}.worker sync --trigger schedule" in text
 
 
 def test_write_wrapper_is_executable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

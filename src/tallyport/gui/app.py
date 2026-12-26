@@ -102,9 +102,9 @@ def _when(value: object) -> str:
 def _table(headers: Sequence[str]) -> QTableWidget:
     table = QTableWidget(0, len(headers))
     table.setHorizontalHeaderLabels(list(headers))
-    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-    table.setSelectionBehavior(QAbstractItemView.SelectRows)
-    table.setSelectionMode(QAbstractItemView.SingleSelection)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     table.verticalHeader().setVisible(False)
     return table
 
@@ -175,7 +175,7 @@ class Window(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         self._status = QLabel("")
-        self._status.setTextFormat(Qt.PlainText)
+        self._status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self._status)
         row = QHBoxLayout()
         self._sync_button = QPushButton(t("gui.sync_now"))
@@ -376,8 +376,8 @@ class Window(QMainWindow):
         thread.start()
 
     def _on_update_done(self, release: object) -> None:
+        from tallyport.contracts.services import ReleaseInfo
         from tallyport.gui import updates
-        from tallyport.worker.update_check import ReleaseInfo
 
         self._update_button.setEnabled(True)
         found = release if isinstance(release, ReleaseInfo) else None
@@ -422,4 +422,4 @@ def run_window(
         ident=ident, store=store, db_path=db_path, local_appdata=local_appdata, settings=settings
     )
     window.show()
-    return app.exec()
+    return int(app.exec())  # the event loop's exit code; Any where PySide6 is unresolved

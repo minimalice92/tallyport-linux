@@ -14,6 +14,7 @@ from tallyport.branding import identity
 from tallyport.contracts.settings import BY_KEY, Group
 from tallyport.gui import updates
 from tallyport.platform import notify as notify_mod
+from tallyport.platform import sni as sni_mod
 from tallyport.worker import update_check as uc
 
 SHA = "ab" * 32
@@ -73,7 +74,7 @@ def test_check_finds_a_newer_release_and_answers_it_from_cache_next_time() -> No
 
 def test_notify_sends_one_desktop_call(monkeypatch: pytest.MonkeyPatch) -> None:
     bus = FakeBus()
-    monkeypatch.setattr("tallyport.platform.sni.JeepneyBus", lambda: bus)
+    monkeypatch.setattr(sni_mod, "JeepneyBus", lambda: bus)
     found = uc.ReleaseInfo(
         version="9.9.9",
         url="https://github.com/o/r/releases/tag/v9.9.9",

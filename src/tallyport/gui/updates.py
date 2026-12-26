@@ -17,9 +17,10 @@ if TYPE_CHECKING:
 
 from tallyport import __version__
 from tallyport.branding import Identity
+from tallyport.contracts.services import ReleaseInfo
 from tallyport.contracts.settings import SettingsStore
 from tallyport.ui.glossary import t
-from tallyport.worker.update_check import GitHubUpdateChecker, ReleaseInfo
+from tallyport.worker.update_check import GitHubUpdateChecker
 
 log = logging.getLogger(__name__)
 

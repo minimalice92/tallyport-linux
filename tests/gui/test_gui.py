@@ -17,6 +17,8 @@ import datetime as dt
 from PySide6.QtWidgets import QApplication, QTabWidget
 
 from tallyport.branding import identity
+from tallyport.gui import schedule as gui_schedule
+from tallyport.gui import wizard as gui_wizard
 from tallyport.gui.app import Window
 from tallyport.gui.wizard import Wizard
 from tallyport.testing import fixture_db
@@ -86,7 +88,7 @@ def test_wizard_pages_and_secret_saving(env: tuple, monkeypatch: pytest.MonkeyPa
         def warning(*args: object, **kwargs: object) -> None:
             warnings.append(args)
 
-    monkeypatch.setattr("tallyport.gui.wizard.QMessageBox", FakeBox)
+    monkeypatch.setattr(gui_wizard, "QMessageBox", FakeBox)
     settings = DictSettings()
     state = UiState()
     state_file = UiStateFile(tmp_path / "data" / "ui-state.json")
@@ -119,7 +121,7 @@ def test_window_settings_round_trip(env: tuple, monkeypatch: pytest.MonkeyPatch)
         registered.append((ident_, settings_))
         return _FakeSchedule()
 
-    monkeypatch.setattr("tallyport.gui.schedule.register", fake_register)
+    monkeypatch.setattr(gui_schedule, "register", fake_register)
     window = Window(ident=ident, store=store, db_path=db, local_appdata=str(tmp_path))
     window._times.setText("06:00, 18:00")
     window._apply_schedule()

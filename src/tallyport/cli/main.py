@@ -249,7 +249,7 @@ def _run_tray(
             port = child.port
             child_up = port is not None
             status = "Active" if child_up else "Passive"
-            if child_up:
+            if port is not None:
                 if not was_up:
                     next_poll = 0.0  # just came up: read the summary at once
                 was_up, notified = True, False
