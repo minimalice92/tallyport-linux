@@ -17,7 +17,7 @@ Tallyport on Linux keeps the same engine, database and MCP server as Windows, an
 There is no Linux installer yet; run from a checkout.
 
 ```bash
-git clone https://github.com/minimalice92/tallyport && cd tallyport
+git clone https://github.com/minimalice92/tallyport-linux && cd tallyport-linux
 python3.14 -m venv .venv
 .venv/bin/python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
 ```
