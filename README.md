@@ -1,114 +1,132 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <div align="center">
   <p><img src="assets/icons/tallyport.svg" alt="Tallyport logo" width="96" height="96"></p>
-  <h1>Tallyport</h1>
-  <p><strong>An encrypted copy of your bank data, kept current on your own Windows PC or Linux desktop.</strong></p>
+  <h1>Tallyport for Linux</h1>
+  <p><strong>An encrypted copy of your bank data, kept current on your own Linux desktop.</strong></p>
 </div>
 
 > [!NOTE]
-> **Beta.** Tallyport 0.9 is out for testing: **[download the latest release](https://github.com/minimalice92/tallyport/releases/latest)** (`tallyport-0.9.1-setup.exe`, Windows 10 and 11). It's unsigned for now, so Windows SmartScreen will warn: choose *More info → Run anyway*. Version 1.0 follows after a month of real-bank use. On **Linux**, run it from a source checkout: see the [Linux guide](docs/linux.md).
+> **Beta.** On Linux, Tallyport runs from a source checkout — there is no installer package yet. The Windows app lives in the [tallyport repository](https://github.com/minimalice92/tallyport); this repository is its Linux port. Version 1.0 follows after a month of real-bank use.
 
-Tallyport is a small Windows tray app that keeps an encrypted copy of your bank data on your own PC, kept current through [Plaid](https://plaid.com) with your own free Plaid account. It syncs transactions, balances, credit card and loan details, investments and recurring charges on a schedule, and lets a spreadsheet, a script or an AI app read them without ever touching your bank or Plaid.
+Tallyport keeps an encrypted copy of your bank data on your own PC, kept current through [Plaid](https://plaid.com) with your own free Plaid account. It syncs transactions, balances, credit card and loan details, investments and recurring charges on a schedule, and lets a spreadsheet, a script or an AI app read them without ever touching your bank or Plaid.
+
+This is the Linux port of the Windows tray app: the same engine, database and MCP server, with every platform seam replaced by its Linux counterpart — a StatusNotifierItem tray icon, systemd user timers, `flock` locks, and the Secret Service (your keyring) instead of Credential Manager. The full guide is [docs/linux.md](docs/linux.md).
 
 **Tallyport is not affiliated with or endorsed by Plaid Inc.** Plaid's name is used only to say what the app connects to.
 
 - **Read-only.** It asks Plaid only for read access. It can never move money.
-- **Private.** Everything stays on your PC in an encrypted database. Keys and bank connection tokens live in Windows Credential Manager, never in a file. No telemetry, ever.
-- **Quiet.** It sits in the tray, syncs at 00:00, 06:00, 12:00 and 18:00 and catches up after sleep, and speaks up only when you have something to do.
+- **Private.** Everything stays on your PC in an encrypted database. The database key and bank connection tokens live in your Secret Service keyring, never in a file. No telemetry, ever.
+- **Quiet.** systemd user timers sync at 00:00, 06:00, 12:00 and 18:00 and catch up after sleep (`Persistent=true`); the tray speaks up only when you have something to do.
 - **Open.** Your data is in documented views you can query with SQL, export to CSV, or share with an AI app. Works with MCP.
 
 Tallyport is a fork of [mbafford/plaid-sync](https://github.com/mbafford/plaid-sync) by Matthew Bafford, whose cursor-based sync engine it keeps. Thank you.
 
 ## What you need
 
-- Windows 10 22H2 or Windows 11, Home or Pro, 64-bit. No administrator rights are needed.
-- Or **Linux**: Python 3.14, a desktop with a StatusNotifierItem tray (GNOME with AppIndicator, KDE, Xfce), and a Secret Service keyring unlocked at login. No installer yet — see the [Linux guide](docs/linux.md).
-- A free Plaid account with the Trial plan. Setting it up takes about ten minutes plus Plaid's approval, which is usually automatic. See [Set up Plaid](docs/plaid-setup.md).
+- Python 3.14 (the project requires `>=3.14,<3.15`).
+- A desktop that shows StatusNotifierItem tray icons — GNOME (with the AppIndicator extension), KDE Plasma, Xfce and most others — with a D-Bus session bus.
+- A Secret Service implementation (GNOME Keyring, KeePassXC) unlocked at login. If the keyring is locked, the app cannot open its data.
+- A free Plaid account with the Trial plan, about ten minutes to set up plus Plaid's approval. See [Set up Plaid](docs/plaid-setup.md).
 - Banks in the United States or Canada (Plaid's Trial supports only those).
+
+## Install
+
+```bash
+git clone https://github.com/minimalice92/tallyport-linux && cd tallyport-linux
+python3.14 -m venv .venv
+.venv/bin/python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
+```
+
+The lock is platform-aware: wxPython and pywin32 install only on Windows, secretstorage only on Linux, so the same command works everywhere.
+
+CI also builds a wheel and sdist on every push; they are run artifacts, not a system package. To use the wheel, install it beside the locked runtime requirements:
+
+```bash
+pip install --require-hashes --no-deps -r requirements/runtime.txt dist/tallyport-*.whl
+```
+
+## Run it
+
+```bash
+PYTHONPATH=src .venv/bin/python -m tallyport.cli tray
+```
+
+The tray icon appears in your system tray. **Click** it to open the dashboard in your browser — a read-only control panel served on `127.0.0.1:47815` (the tooltip shows the exact URL). **Right-click** it for the menu: Open Dashboard and Quit. When the dashboard stops unexpectedly the icon turns red and the desktop gets a notification.
+
+The console CLI works the same as on Windows:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m tallyport.cli query "SELECT * FROM accounts"
+PYTHONPATH=src .venv/bin/python -m tallyport.cli describe
+PYTHONPATH=src .venv/bin/python -m tallyport.cli views
+```
+
+## Your first bank
+
+The Linux tray has no first-run wizard; keys and banks go through the commands. `keys set` prompts for the Plaid client ID and secret, so secrets never touch the command line or the shell history:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m tallyport.cli keys set
+PYTHONPATH=src .venv/bin/python -m tallyport.worker link   # opens Plaid Link in your browser
+```
+
+Adding a bank opens Plaid's page in your browser; Plaid may first ask for your phone number and a one-time code — that is Plaid's own step. Then search for your bank, sign in, and select every account you want to track. To try Tallyport without spending a real connection, use **Sandbox** keys and connect a test bank with the username `user_good` and password `pass_good`. `tallyport notify SUMMARY [--body TEXT]` sends a desktop notification.
 
 ## The 10-connection limit: read this first
 
 Plaid's free Trial allows **10 bank connections, for good**. Each bank login you connect uses one. **Removing a bank connection does not give the slot back**, and connecting the same bank login twice uses two.
 
-- Connect each bank once. To track a new account at a bank you already connected, use **Add or remove accounts** in the Connections tab; that never uses a new connection.
+- Connect each bank once. To track a new account at a bank you already connected, add the account to the existing connection; that never uses a new one.
 - Keep a few connections in reserve for a bank that later forces a fresh link.
 - Never click **Get production access** in the Plaid Dashboard. It permanently ends the free Trial.
 
-Tallyport shows "Bank connections used: n of 10" and asks you to confirm before every new connection.
-
-## Install
-
-1. Download `tallyport-<version>-setup.exe` from the [Releases page](https://github.com/minimalice92/tallyport/releases). Each release also lists the file's SHA-256 checksum.
-2. Run it. Tallyport 1.0 is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Choose **More info**, check that the file name matches, then **Run anyway**. Some antivirus programs also flag new unsigned programs; see [Troubleshooting](docs/troubleshooting.md#antivirus-or-smartscreen-blocks-the-app).
-3. Follow the installer:
-   - **License:** the project license and third-party notices.
-   - **Plaid API keys:** paste the client ID and secret from your Plaid Dashboard and say whether they are Sandbox (test data) or for your real banks. They go straight into Windows Credential Manager. You can choose **Skip** and enter them later in the app.
-   - **Options:** desktop shortcut (off), Start menu entry (on; notifications need it), start with Windows (on).
-4. Finish with **Launch Tallyport** ticked.
-
-Tallyport installs for your Windows user only, into `%LOCALAPPDATA%\Programs\tallyport`, and keeps its data in `%LOCALAPPDATA%\tallyport`. Each Windows user on the PC has their own copy and data.
-
-## Linux
-
-Linux runs from a source checkout — there is no installer artifact yet:
+## Start at login
 
 ```bash
-git clone https://github.com/minimalice92/tallyport && cd tallyport
-python3.14 -m venv .venv
-.venv/bin/python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
-PYTHONPATH=src .venv/bin/python -m tallyport.cli tray
+PYTHONPATH=src .venv/bin/python -m tallyport.cli autostart enable
+PYTHONPATH=src .venv/bin/python -m tallyport.cli autostart disable
 ```
 
-The tray icon opens the localhost dashboard on click and has a Quit item in its right-click menu; `tallyport autostart enable` starts it at login. Syncing uses systemd user timers at the same times as Windows. The full guide — setup, secrets, scheduling, paths — is [docs/linux.md](docs/linux.md).
+`enable` writes `~/.config/autostart/tallyport.desktop` (or `$XDG_CONFIG_HOME/autostart`), which any desktop following the autostart spec launches at login. The entry bakes in this checkout's interpreter and `src` folder — move or delete the checkout and run `enable` again.
 
-## First run and your first bank
+## Syncing
 
-The first-run wizard asks for four things:
+Scheduled syncs are systemd **user** units (a oneshot service plus a timer) at the same times as Windows, with `Persistent=true` covering catch-up after sleep:
 
-1. **Plaid keys**, unless the installer already stored them.
-2. **A backup passphrase and folder.** Backups hold your data and your bank connections, encrypted with this passphrase. You need it to restore on a new PC. If you lose every key and the passphrase, the data is gone.
-3. **When to sync.** The defaults are fine: press Next.
-4. **Add your first bank.**
+```bash
+systemctl --user list-timers 'tallyport*'
+```
 
-Adding a bank opens Plaid's page in your browser. Plaid may first ask for your phone number and a one-time code; that is Plaid's own step. Then search for your bank, sign in, and **select every account you want to track** on the bank's sharing screen. Back in Tallyport, give each account a name and a group (for example Personal or Family), and untick any account you don't want stored.
-
-Nothing is synced until you confirm this window; then the first sync starts. The tray icon turns green when it is done. Some banks take a few hours to deliver the full two years of history; the General tab says "History still loading" until then.
-
-To try Tallyport without spending a real connection, enter your **Sandbox** keys and connect a test bank with the username `user_good` and password `pass_good`.
-
-## Using it
-
-Double-click the tray icon to open the window, right-click it for the menu. The [user guide](docs/user-guide.md) explains what each tray colour means and what to do, and the same text is in the app under **Help**.
-
-To use your data elsewhere, see the [integration guide](docs/integration.md) (SQL, Python, CSV for Excel or Google Sheets) and [AI access](docs/ai-access.md) (Claude Desktop, Claude Code, LM Studio, Open WebUI and other apps that work with MCP).
+A sync run is the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.worker sync` (and `link`, `relogin`, `status`). The worker registers the timer units when running as a packed executable.
 
 ## Network connections
 
-Tallyport talks only to:
+Tallyport talks only to Plaid's API (`sandbox.plaid.com` or `production.plaid.com`) and Plaid Link (`cdn.plaid.com`, loaded by your browser), for syncing and connecting banks. The dashboard and the MCP connection listen only on `127.0.0.1` unless you allow other devices. There is no telemetry or analytics. See [PRIVACY.md](PRIVACY.md).
 
-| Host | Why |
+## Where things live
+
+| What | Where |
 | --- | --- |
-| Plaid's API (`sandbox.plaid.com` or `production.plaid.com`) and Plaid Link (`cdn.plaid.com`, loaded by your browser) | Syncing and connecting banks |
-| `api.github.com` | Once a day, to check for a new release. Nothing about you or your data is sent. |
-
-The optional AI connection listens only on `127.0.0.1` unless you allow other devices. There is no telemetry or analytics. See [PRIVACY.md](PRIVACY.md).
+| Database, logs, progress | `~/.local/share/tallyport` (or `$XDG_DATA_HOME/tallyport`) |
+| Database key, Plaid keys and tokens | Secret Service: `tallyport/db-key`, `tallyport/client-id`, `tallyport/secret/<environment>`, `tallyport/item/<id>` |
+| Autostart entry | `~/.config/autostart/tallyport.desktop` (or `$XDG_CONFIG_HOME/autostart`) |
+| Sync schedule | systemd user units `tallyport-sync.*` |
 
 ## Uninstall
 
-Use **Settings → Apps → Installed apps → Tallyport → Uninstall**. Tallyport and its sync schedule and startup entry are removed. One page asks what else to delete, with everything unticked by default so a reinstall picks up where you left off:
+Run `autostart disable`, then remove the checkout and its `.venv`. To start over, also delete `~/.local/share/tallyport` and the `tallyport/*` Secret Service entries (your keyring app manages them). You can revoke Tallyport's access to any bank at [my.plaid.com](https://my.plaid.com).
 
-- Delete my synced data
-- Delete my backups
-- Delete my Plaid keys and bank connection tokens
-- Disconnect every bank at Plaid first (this does not give back Trial connection slots)
+## What is not on Linux yet
 
-You can also revoke Tallyport's access to any bank at [my.plaid.com](https://my.plaid.com).
+- A system package: the wheel and sdist are run artifacts; there is no deb or AppImage yet.
+- The wx window UI (tabs, tray colours); the Linux tray shows status in its tooltip and menu, and the dashboard is the window.
+- The first-run wizard and in-app update check.
 
 ## More documentation
 
-- [Set up Plaid](docs/plaid-setup.md) · [User guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md) · [Security](docs/security.md) · [Linux](docs/linux.md)
+- [Linux guide](docs/linux.md) · [Set up Plaid](docs/plaid-setup.md) · [User guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md) · [Security](docs/security.md)
 - [Integration guide](docs/integration.md) · [Schema reference](docs/schema.md) · [AI access](docs/ai-access.md)
-- For contributors: [Development](docs/development.md) · [Architecture](docs/architecture.md) · [Adding a product](docs/adding-a-product.md) · [Connection providers](docs/providers.md) · [Releasing](docs/releasing.md) · [Decisions](docs/decisions/README.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
+- For contributors: [Development](docs/development.md) · [Architecture](docs/architecture.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## License
 
