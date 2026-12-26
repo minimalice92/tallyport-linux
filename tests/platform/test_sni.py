@@ -381,3 +381,15 @@ def test_set_state_recolours_and_republishes() -> None:
 
 def test_render_state_falls_back_to_ok_for_unknown() -> None:
     assert sni.render_state("nope")[0].data == sni.draw_tray_icons()[0].data
+
+
+def test_the_four_states_have_four_distinct_bars() -> None:
+    """ok, syncing, warning and error each carry their own colour (the wx tray's
+    four states), and the two new ones are the Windows families: blue, amber."""
+    bars = {}
+    for state in ("ok", "syncing", "warning", "error"):
+        pixmap = sni.render_state(state)[0]
+        bars[state] = pixmap.data[(18 * 22 + 7) * 4 : (18 * 22 + 7) * 4 + 4]
+    assert len(set(bars.values())) == 4
+    assert bars["syncing"] == bytes([255, 0x21, 0x96, 0xF3])  # blue
+    assert bars["warning"] == bytes([255, 0xFF, 0xB3, 0x00])  # amber

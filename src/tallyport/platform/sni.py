@@ -131,11 +131,13 @@ def draw_tray_icons(accent: tuple[int, int, int, int] = _ACCENT) -> tuple[Pixmap
     return tuple(_render(size, accent) for size in _TRAY_SIZES)
 
 
-# The states the Linux tray can tell on its own: the dashboard is up (ok) or it
-# stopped (error). Sync state lives in systemd, away from the tray, so the Windows
-# syncing/warning states have no Linux counterpart yet.
+# The four tray states, the same keys as the Windows wx tray (ui/traystate.py):
+# the dashboard is up (ok) or it stopped (error), the worker holds the sync lock
+# (syncing), or a connection needs attention (warning).
 STATE_ACCENTS: Final = {
     "ok": _ACCENT,
+    "syncing": (0x21, 0x96, 0xF3, 0xFF),  # blue, the Windows syncing state's family
+    "warning": (0xFF, 0xB3, 0x00, 0xFF),  # amber, the Windows warning state's family
     "error": (0xF4, 0x43, 0x36, 0xFF),  # red, the Windows error state's family
 }
 
@@ -734,7 +736,8 @@ class TrayApp:
         self._emit_changed({"ToolTip": self.properties()["ToolTip"]})
 
     def set_state(self, state: str) -> None:
-        """Recolour the icon for a tray state (`ok` or `error`) and republish it."""
+        """Recolour the icon for a tray state (`ok`, `syncing`, `warning` or
+        `error`) and republish it."""
         if state == self.state:
             return
         self.state = state

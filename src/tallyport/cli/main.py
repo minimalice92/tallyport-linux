@@ -23,7 +23,8 @@ import contextlib
 import logging
 import sys
 import threading
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import FrameType
 from typing import Any, BinaryIO, Final, TextIO
@@ -82,6 +83,67 @@ def _usage(ident: Identity) -> str:
 
 
 TRAY_POLL_S: Final = 0.25
+TRAY_STATE_POLL_S: Final = 12.0  # how often the tray re-reads the child's summary
+TRAY_ACTION_HEALTH: Final = frozenset({"login_required", "needs_action", "disconnected"})
+
+
+def compute_tray_state(
+    *,
+    child_up: bool,
+    child_running: bool,
+    was_up: bool,
+    summary: Mapping[str, Any] | None,
+    sync_held: bool,
+) -> str:
+    """The tray icon state, in the Windows wx tray's order (ui/traystate.py):
+    syncing wins, then error, then warning, else ok. `summary` is the child's
+    dashboard JSON (None when the poll can't read it); `sync_held` is the worker's
+    sync lock held by another process."""
+    if child_up and sync_held:
+        return "syncing"
+    if child_up and summary is not None:
+        connections = summary.get("connections") or []
+        if summary.get("overall_health") == "error" or any(
+            c.get("health") == "error" for c in connections
+        ):
+            return "error"
+        if any(
+            c.get("needs_action") or c.get("health") in TRAY_ACTION_HEALTH
+            for c in connections
+        ):
+            return "warning"
+    if not child_up and was_up and not child_running:
+        return "error"
+    return "ok"
+
+
+def tray_tooltip(state: str, port: int | None) -> str:
+    """The tooltip text for one state: what's happening, plus the URL when up."""
+    if port is None:
+        return "dashboard stopped unexpectedly" if state == "error" else "starting\u2026"
+    url = f"Dashboard: http://127.0.0.1:{port}/"
+    if state == "syncing":
+        return f"Syncing\u2026 {url}"
+    if state == "warning":
+        return f"Needs attention. {url}"
+    if state == "error":
+        return f"Sync error. {url}"
+    return url
+
+
+def _fetch_summary(port: int) -> dict[str, Any] | None:
+    """The child's dashboard summary, or None when it can't be read (the tray
+    keeps the state it last could see and tries again on the next poll)."""
+    import json
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/summary", timeout=2.0) as res:
+            value = json.loads(res.read().decode("utf-8"))
+    except Exception as ex:
+        log.debug("dashboard summary poll failed: %s", type(ex).__name__)
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _run_tray(
@@ -106,7 +168,7 @@ def _run_tray(
         return EXIT_USAGE
 
     from tallyport.mcp import child as child_mod
-    from tallyport.platform.linux import FileLock, state_dir
+    from tallyport.platform.linux import FileLock, state_dir, sync_lock_path
     from tallyport.platform.sni import JeepneyBus, TrayApp, TrayError
     from tallyport.ui.platform import QuitSignal
 
@@ -131,44 +193,60 @@ def _run_tray(
     app = TrayApp(ident, bus=bus, on_activate=open_dashboard, on_quit=stop_event.set)
 
     def watch() -> None:
-        """Mirror the child into the icon: status, state colour and the URL."""
+        """Mirror the child into the icon: status, state colour and the URL.
+
+        The sync lock is probed every tick (it is one flock syscall); the child's
+        summary is read over loopback every TRAY_STATE_POLL_S and feeds the
+        warning/error states. A poll that can't be read changes nothing."""
         applied: tuple[str | None, str] = (None, "")
         was_up = False
         notified = False
+        summary: dict[str, Any] | None = None
+        sync_held = False
+        next_poll = 0.0
         while not stop_event.is_set():
             if quit_signal.is_set():
                 stop_event.set()
                 return
             port = child.port
-            status = "Active" if port is not None else "Passive"
-            if port is not None:
-                text = f"Dashboard: http://127.0.0.1:{port}/"
+            child_up = port is not None
+            status = "Active" if child_up else "Passive"
+            if child_up:
+                if not was_up:
+                    next_poll = 0.0  # just came up: read the summary at once
                 was_up, notified = True, False
-                app.set_state("ok")
+                sync_held = FileLock(sync_lock_path(ident, local_appdata)).is_held_elsewhere()
+                if time.monotonic() >= next_poll:
+                    next_poll = time.monotonic() + TRAY_STATE_POLL_S
+                    summary = _fetch_summary(port)
             else:
-                text = "starting\u2026"
-                if was_up and not child.running:
-                    # the dashboard came up once and is gone now: red, and say so once
-                    text = "dashboard stopped unexpectedly"
-                    app.set_state("error")
-                    if not notified:
-                        notified = True
-                        try:
-                            from tallyport.platform.notify import notify
+                summary, sync_held = None, False
+                if was_up and not child.running and not notified:
+                    # the dashboard came up once and is gone now: say so once
+                    notified = True
+                    try:
+                        from tallyport.platform.notify import notify
 
-                            notify(
-                                bus,
-                                ident=ident,
-                                summary=f"{ident.display_name} dashboard stopped",
-                                body=(
-                                    "The local dashboard is not running. "
-                                    "Restart the tray to bring it back."
-                                ),
-                            )
-                        except Exception as ex:
-                            log.warning("desktop notification failed: %s", type(ex).__name__)
-                else:
-                    app.set_state("ok")
+                        notify(
+                            bus,
+                            ident=ident,
+                            summary=f"{ident.display_name} dashboard stopped",
+                            body=(
+                                "The local dashboard is not running. "
+                                "Restart the tray to bring it back."
+                            ),
+                        )
+                    except Exception as ex:
+                        log.warning("desktop notification failed: %s", type(ex).__name__)
+            state = compute_tray_state(
+                child_up=child_up,
+                child_running=child.running,
+                was_up=was_up,
+                summary=summary,
+                sync_held=sync_held,
+            )
+            app.set_state(state)
+            text = tray_tooltip(state, port)
             if status != applied[0] or text != applied[1]:
                 app.set_status(status)
                 app.set_tooltip(ident.display_name, text)
