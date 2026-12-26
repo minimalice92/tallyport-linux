@@ -272,17 +272,27 @@ class Window(QMainWindow):
         _fill(
             self._connections,
             [
-                (c.get("name", ""), c.get("bank", ""), c.get("health", ""),
-                 "yes" if c.get("needs_action") else "no", _when(c.get("data_as_of")))
+                (
+                    c.get("name", ""),
+                    c.get("bank", ""),
+                    c.get("health", ""),
+                    "yes" if c.get("needs_action") else "no",
+                    _when(c.get("data_as_of")),
+                )
                 for c in self._connection_rows
             ],
         )
         _fill(
             self._accounts,
             [
-                (a.get("nickname", ""), a.get("bank", ""), a.get("type", ""),
-                 _money(a.get("balance"), a.get("currency")), a.get("currency", ""),
-                 _when(a.get("balance_as_of")))
+                (
+                    a.get("nickname", ""),
+                    a.get("bank", ""),
+                    a.get("type", ""),
+                    _money(a.get("balance"), a.get("currency")),
+                    a.get("currency", ""),
+                    _when(a.get("balance_as_of")),
+                )
                 for a in accounts
             ],
         )
@@ -358,9 +368,7 @@ class Window(QMainWindow):
             log.warning("schedule registration failed: %s", type(ex).__name__)
             self._settings_message.setText(t("gui.schedule_failed", error=type(ex).__name__))
             return
-        times_text = ", ".join(
-            f"{stamp.hour:02d}:{stamp.minute:02d}" for stamp in registered.times
-        )
+        times_text = ", ".join(f"{stamp.hour:02d}:{stamp.minute:02d}" for stamp in registered.times)
         self._settings_message.setText(t("gui.schedule_applied", times=times_text))
 
     # --- updates ------------------------------------------------------------------------------

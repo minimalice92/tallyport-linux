@@ -59,9 +59,18 @@ def test_check_finds_a_newer_release_and_answers_it_from_cache_next_time() -> No
     settings = DictSettings()
 
     def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"tag_name": "v9.9.9", "html_url": "https://github.com/o/r/releases/tag/v9.9.9",
-                                         "published_at": "2026-12-01T10:00:00Z", "draft": False,
-                                         "prerelease": False, "body": "## Changes", "assets": []})
+        return httpx.Response(
+            200,
+            json={
+                "tag_name": "v9.9.9",
+                "html_url": "https://github.com/o/r/releases/tag/v9.9.9",
+                "published_at": "2026-12-01T10:00:00Z",
+                "draft": False,
+                "prerelease": False,
+                "body": "## Changes",
+                "assets": [],
+            },
+        )
 
     def factory() -> httpx.Client:
         return httpx.Client(transport=httpx.MockTransport(handler))

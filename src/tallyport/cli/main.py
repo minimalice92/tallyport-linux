@@ -138,10 +138,7 @@ def compute_tray_state(
             c.get("health") == "error" for c in connections
         ):
             return "error"
-        if any(
-            c.get("needs_action") or c.get("health") in TRAY_ACTION_HEALTH
-            for c in connections
-        ):
+        if any(c.get("needs_action") or c.get("health") in TRAY_ACTION_HEALTH for c in connections):
             return "warning"
     if not child_up and was_up and not child_running:
         return "error"
