@@ -43,6 +43,7 @@ EXIT_OK: Final = 0
 EXIT_USAGE: Final = 64
 EXIT_INTERNAL: Final = 70
 READER_COMMANDS: Final = ("query", "describe", "views")
+_PACKAGE: Final = __name__.split(".", 1)[0]  # the package, never spelled out (child.py's rule)
 
 
 class _Sink:
@@ -69,10 +70,11 @@ class _Sink:
 def _usage(ident: Identity) -> str:
     prog = ident.exe_cli.removesuffix(".exe")
     return (
-        f"usage: {prog} {{mcp,mcp-http,tray,autostart,keys,notify,query,describe,views}} ...\n"
+        f"usage: {prog} {{mcp,mcp-http,tray,gui,autostart,keys,notify,query,describe,views}} ...\n"
         "  mcp                  serve the read-only MCP server over stdio\n"
         "  mcp-http             serve it over Streamable HTTP until stopped (the tray runs this)\n"
-        "  tray                 the Linux tray presence: icon, dashboard on click, menu with Quit\n"
+        "  tray                 the Linux tray presence: icon, window on click, menu with Quit\n"
+        "  gui                  the Linux window: status, connections, accounts, settings (Qt)\n"
         "  autostart enable|disable  run the tray at login (XDG autostart folder, Linux)\n"
         "  keys status|set       the Plaid keys in the secret store (prompts, never arguments)\n"
         "  notify SUMMARY [--body TEXT]  one desktop notification (Linux)\n"
@@ -85,6 +87,35 @@ def _usage(ident: Identity) -> str:
 TRAY_POLL_S: Final = 0.25
 TRAY_STATE_POLL_S: Final = 12.0  # how often the tray re-reads the child's summary
 TRAY_ACTION_HEALTH: Final = frozenset({"login_required", "needs_action", "disconnected"})
+
+
+def gui_lock_path(ident: Identity) -> Path:
+    """The lock the window process holds while it is open (the tray's click probe)."""
+    from tallyport.platform.linux import state_dir
+
+    return state_dir(ident) / "gui.lock"
+
+
+def _launch_gui() -> bool:
+    """Start the window as its own process; False when Qt isn't installed."""
+    import importlib.util
+    import subprocess
+
+    if importlib.util.find_spec("PySide6") is None:
+        log.info("PySide6 is not installed; the click falls back to the dashboard")
+        return False
+    try:
+        subprocess.Popen(  # noqa: S603 (fixed executable, list arguments)
+            [sys.executable, "-m", f"{_PACKAGE}.cli", "gui"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        log.warning("the window could not be started")
+        return False
+    return True
 
 
 def compute_tray_state(
@@ -156,9 +187,10 @@ def _run_tray(
 ) -> int:
     """The Linux tray presence: the MCP HTTP child plus an SNI tray icon.
 
-    The icon opens the dashboard on click; the context menu's Quit item ends
-    the tray, as do Ctrl+C, the quit signal file and the `stop` event.
-    Windows keeps the wx tray (tallyport.ui): no SNI there.
+    The icon opens the Qt window on click — the web dashboard when Qt isn't
+    installed; the context menu's Quit item ends the tray, as do Ctrl+C, the quit
+    signal file and the `stop` event. Windows keeps the wx tray (tallyport.ui):
+    no SNI there.
     """
     if sys.platform != "linux":
         err.write("tray is Linux-only: on Windows the tray is the wx app (the ui module)\n")
@@ -181,16 +213,22 @@ def _run_tray(
     bus = JeepneyBus()
     child = child_mod.HttpChild(ident=ident, local_appdata=local_appdata)
 
-    def open_dashboard() -> None:
+    def open_window() -> None:
+        """The click: the Qt window when it isn't open, else the web dashboard."""
         port = child.port
         if port is None:
             log.warning("dashboard not up yet; click ignored")
+            return
+        if FileLock(gui_lock_path(ident)).is_held_elsewhere():
+            log.info("the window is already open")
+            return
+        if _launch_gui():
             return
         import webbrowser
 
         webbrowser.open(f"http://127.0.0.1:{port}/")
 
-    app = TrayApp(ident, bus=bus, on_activate=open_dashboard, on_quit=stop_event.set)
+    app = TrayApp(ident, bus=bus, on_activate=open_window, on_quit=stop_event.set)
 
     def watch() -> None:
         """Mirror the child into the icon: status, state colour and the URL.
@@ -388,6 +426,31 @@ def _run_keys(
     return EXIT_OK
 
 
+def _run_gui(
+    args: Sequence[str],
+    *,
+    store: SecretStore,
+    ident: Identity,
+    db_path: Path | None,
+    local_appdata: str | None,
+    err: TextIO,
+) -> int:
+    """`gui`: the Linux window (Qt). Windows keeps the wx window (the ui module).
+
+    The guards run before anything imports PySide6, so the command's usage and
+    the platform guard work everywhere, including where Qt is not installed.
+    """
+    if sys.platform != "linux":
+        err.write("gui is Linux-only: on Windows the window is the wx app (the ui module)\n")
+        return EXIT_USAGE
+    if args:
+        err.write("gui takes no arguments\n")
+        return EXIT_USAGE
+    from tallyport.gui import run
+
+    return run(ident=ident, store=store, db_path=db_path, local_appdata=local_appdata)
+
+
 def _run_notify(args: Sequence[str], *, ident: Identity, out: TextIO, err: TextIO) -> int:
     """`notify SUMMARY [--body TEXT]`: one freedesktop desktop notification (Linux).
 
@@ -504,6 +567,15 @@ def main(
                 ident=ident,
                 local_appdata=local_appdata,
                 stop=stop,
+                err=err or sys.stderr,
+            )
+        if command == "gui":
+            return _run_gui(
+                args[1:],
+                store=the_store,
+                ident=ident,
+                db_path=db_path,
+                local_appdata=local_appdata,
                 err=err or sys.stderr,
             )
         if command == "autostart":

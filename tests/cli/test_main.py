@@ -468,6 +468,19 @@ def test_notify_usage_and_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
 
 
+def test_gui_command_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gui command refuses bad arguments on Linux; the guard runs everywhere,
+    before anything imports PySide6."""
+    if sys.platform == "linux":
+        err = io.StringIO()
+        code = cli.main(["gui", "--x"], store=store(), local_appdata=str(tmp_path), err=err)
+        assert code == cli.EXIT_USAGE and "no arguments" in err.getvalue()
+    monkeypatch.setattr(sys, "platform", "win32")
+    err = io.StringIO()
+    code = cli.main(["gui"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
+
+
 def test_compute_tray_state_follows_the_wx_tray_order() -> None:
     """Syncing wins, then error, then warning, else ok; a child that was up and
     is gone is error; starting up is ok."""
