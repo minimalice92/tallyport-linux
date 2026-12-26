@@ -18,7 +18,10 @@ if importlib.util.find_spec("PySide6") is None:  # PySide6 is Linux-only
 
 import datetime as dt
 
-from PySide6.QtWidgets import QApplication, QTabWidget
+try:
+    from PySide6.QtWidgets import QApplication, QTabWidget
+except ImportError:  # The wheel needs libEGL, which a bare runner lacks even offscreen.
+    pytest.skip("PySide6's native libraries are unavailable", allow_module_level=True)
 
 from tallyport.branding import identity
 from tallyport.gui import schedule as gui_schedule
