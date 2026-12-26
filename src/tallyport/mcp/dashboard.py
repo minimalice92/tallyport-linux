@@ -51,8 +51,8 @@ def summary(opener: data.ReaderOpener, *, ident: Identity) -> dict[str, Any]:
                 " FROM v_transactions ORDER BY date DESC, transaction_id DESC LIMIT 25"
             )
             connections = s.query(
-                "SELECT bank, connection_name, health, error_code, data_as_of,"
-                " bank_updated_at, needs_action"
+                "SELECT connection_id, bank, connection_name, health, error_code,"
+                " data_as_of, bank_updated_at, needs_action"
                 " FROM v_status WHERE scope = 'bank' ORDER BY connection_name"
             )
             overall = s.query("SELECT health FROM v_status WHERE scope = 'overall'")
@@ -98,6 +98,7 @@ def summary(opener: data.ReaderOpener, *, ident: Identity) -> dict[str, Any]:
         ],
         "connections": [
             {
+                "connection_id": c["connection_id"],
                 "bank": c["bank"],
                 "name": c["connection_name"],
                 "health": c["health"],

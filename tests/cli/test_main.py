@@ -466,3 +466,55 @@ def test_notify_usage_and_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     err = io.StringIO()
     code = cli.main(["notify", "hi"], store=store(), local_appdata=str(tmp_path), err=err)
     assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
+
+
+def test_gui_command_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gui command refuses bad arguments on Linux; the guard runs everywhere,
+    before anything imports PySide6."""
+    if sys.platform == "linux":
+        err = io.StringIO()
+        code = cli.main(["gui", "--x"], store=store(), local_appdata=str(tmp_path), err=err)
+        assert code == cli.EXIT_USAGE and "no arguments" in err.getvalue()
+    monkeypatch.setattr(sys, "platform", "win32")
+    err = io.StringIO()
+    code = cli.main(["gui"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
+
+
+def test_compute_tray_state_follows_the_wx_tray_order() -> None:
+    """Syncing wins, then error, then warning, else ok; a child that was up and
+    is gone is error; starting up is ok."""
+
+    def state(**overrides: Any) -> str:
+        base: dict[str, Any] = {
+            "child_up": True,
+            "child_running": True,
+            "was_up": True,
+            "summary": None,
+            "sync_held": False,
+        }
+        return cli.compute_tray_state(**{**base, **overrides})
+
+    warning = {
+        "overall_health": "ok",
+        "connections": [{"health": "ok", "needs_action": True}],
+    }
+    error = {"overall_health": "error", "connections": []}
+    healthy = {"overall_health": "ok", "connections": [{"health": "ok"}]}
+    assert state(sync_held=True, summary=warning) == "syncing"
+    assert state(summary=error) == "error"
+    assert state(summary=warning) == "warning"
+    assert state(summary=healthy) == "ok"
+    assert state(summary=None) == "ok"  # the poll could not read: keep what we know
+    assert state(child_up=False, child_running=False, was_up=True) == "error"
+    assert state(child_up=False, child_running=True, was_up=True) == "ok"  # restarting
+    assert state(child_up=False, child_running=False, was_up=False) == "ok"  # starting
+
+
+def test_tray_tooltip_names_the_state_and_the_url() -> None:
+    assert cli.tray_tooltip("ok", 8765) == "Dashboard: http://127.0.0.1:8765/"
+    assert cli.tray_tooltip("syncing", 8765) == "Syncing\u2026 Dashboard: http://127.0.0.1:8765/"
+    assert cli.tray_tooltip("warning", 8765) == "Needs attention. Dashboard: http://127.0.0.1:8765/"
+    assert cli.tray_tooltip("error", 8765) == "Sync error. Dashboard: http://127.0.0.1:8765/"
+    assert cli.tray_tooltip("error", None) == "dashboard stopped unexpectedly"
+    assert cli.tray_tooltip("ok", None) == "starting\u2026"

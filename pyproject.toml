@@ -54,6 +54,20 @@ packages = ["tallyport"]
 module = ["jeepney", "jeepney.*"]
 ignore_missing_imports = true
 
+# PySide6 (the Linux GUI) is Linux-only: the Windows mypy lane never installs it,
+# and its calls are Any there the same way jeepney's are. The Linux lane runs no
+# mypy, so the Qt code is typed by review and its tests, not by this lane.
+[[tool.mypy.overrides]]
+module = ["PySide6", "PySide6.*", "shiboken6", "shiboken6.*"]
+ignore_missing_imports = true
+
+# The Qt window and wizard subclass Qt classes, which are Any on Windows (PySide6
+# is not installed there). Allow that for these two modules rather than scattering
+# ignores — the Linux lane's mypy stubs already check them properly.
+[[tool.mypy.overrides]]
+module = ["tallyport.gui.app", "tallyport.gui.wizard"]
+disallow_subclassing_any = false
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
