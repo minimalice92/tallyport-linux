@@ -59,7 +59,9 @@ jobs:
           ruff check .
           ruff format --check .
 
-      - name: Tests (recorded, no network; coverage gated on Windows CI)
+      - name: Tests (recorded, no network; Windows CI gates the coverage of all but the Qt window)
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -m "not sandbox" -q
+        run: |
+          coverage run -m pytest -m "not sandbox" -q
+          coverage report --include="src/tallyport/gui/*" --omit="tests/*" --fail-under=70

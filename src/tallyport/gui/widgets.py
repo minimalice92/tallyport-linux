@@ -334,7 +334,7 @@ class Flow(QLayout):
                 item.setGeometry(QRect(QPoint(x, y), hint))
             x += hint.width() + self._gap
             high = max(high, hint.height())
-        return y + high - rect.y()
+        return int(y + high - rect.y())
 
 
 class SettingRow(QWidget):
@@ -532,7 +532,7 @@ class Dialog(QDialog):
         self.body.addWidget(field)
 
     def ask(self) -> bool:
-        return self.exec() == QDialog.DialogCode.Accepted
+        return bool(self.exec() == QDialog.DialogCode.Accepted)
 
 
 def show_message(parent: QWidget | None, msg: UserMessage) -> None:
