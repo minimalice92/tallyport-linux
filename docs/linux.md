@@ -17,7 +17,7 @@ Tallyport on Linux keeps the same engine, database and MCP server as Windows, an
 There is no Linux installer yet; run from a checkout.
 
 ```bash
-git clone https://github.com/minimalice92/tallyport && cd tallyport
+git clone https://github.com/minimalice92/tallyport-linux && cd tallyport-linux
 python3.14 -m venv .venv
 .venv/bin/python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
 ```
@@ -69,7 +69,7 @@ PYTHONPATH=src .venv/bin/python -m tallyport.cli autostart disable
 
 ## Syncing
 
-Scheduled syncs are systemd **user** units (a oneshot service plus a timer), registered by the worker's `register-task` command and named after the app. The defaults are the same times as Windows — 00:00, 06:00, 12:00 and 18:00 — and `Persistent=true` covers catch-up after sleep, like the Windows "catch up on missed runs" rule. Check them with:
+Scheduled syncs are systemd **user** units (a oneshot service plus a timer), registered from the Settings tab and named after the app (the worker's `register-task` command needs the packed executable and is for Windows builds). The defaults are the same times as Windows — 00:00, 06:00, 12:00 and 18:00 — and `Persistent=true` covers catch-up after sleep, like the Windows "catch up on missed runs" rule. Check them with:
 
 ```bash
 systemctl --user list-timers 'tallyport*'
