@@ -64,3 +64,38 @@ def test_enable_overwrites_and_disable_reports(tmp_path: Path) -> None:
     assert autostart.disable(ident, directory=tmp_path) is True
     assert not path.exists()
     assert autostart.disable(ident, directory=tmp_path) is False
+
+
+def test_applications_dir_uses_xdg_data_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    assert autostart.applications_dir() == tmp_path / "applications"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="POSIX HOME fallback")
+def test_applications_dir_falls_back_to_local_share(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert autostart.applications_dir() == tmp_path / ".local" / "share" / "applications"
+
+
+def test_menu_entry_launches_the_window_without_the_autostart_key(tmp_path: Path) -> None:
+    path = autostart.enable_menu(identity(), directory=tmp_path)
+    assert path == tmp_path / f"{identity().app_id}.desktop"
+    text = path.read_text(encoding="utf-8")
+    assert "Exec=" in text and f"-m {APP_ID}.cli gui" in text
+    assert "X-GNOME-Autostart-enabled" not in text
+
+
+def test_menu_entry_overwrites_and_disable_reports(tmp_path: Path) -> None:
+    ident = identity()
+    path = autostart.enable_menu(ident, directory=tmp_path)
+    path.write_text("stale\n", encoding="utf-8")
+    autostart.enable_menu(ident, directory=tmp_path)
+    assert "[Desktop Entry]" in path.read_text(encoding="utf-8")
+    assert autostart.disable_menu(ident, directory=tmp_path) is True
+    assert not path.exists()
+    assert autostart.disable_menu(ident, directory=tmp_path) is False

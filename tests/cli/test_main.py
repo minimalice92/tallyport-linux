@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from tallyport.branding import identity
+from tallyport.branding import APP_ID, identity
 from tallyport.cli import main as cli
 from tallyport.mcp import data, protocol, stdio
 from tallyport.mcp.server import build_server, reader_opener
@@ -340,6 +340,50 @@ def test_autostart_is_linux_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
+def test_menu_entry_enable_and_disable(tmp_path: Path) -> None:
+    """enable writes the apps-menu entry; disable removes it and says so."""
+    directory = tmp_path / "applications"
+    entry = directory / f"{identity().app_id}.desktop"
+    out = io.StringIO()
+    code = cli.main(
+        ["menu-entry", "enable"],
+        store=store(),
+        local_appdata=str(tmp_path),
+        menu_dir=directory,
+        out=out,
+        err=io.StringIO(),
+    )
+    assert code == 0 and "apps-menu entry is installed" in out.getvalue()
+    assert entry.is_file()
+    assert f"-m {APP_ID}.cli gui" in entry.read_text(encoding="utf-8")
+    out = io.StringIO()
+    code = cli.main(
+        ["menu-entry", "disable"],
+        store=store(),
+        local_appdata=str(tmp_path),
+        menu_dir=directory,
+        out=out,
+        err=io.StringIO(),
+    )
+    assert code == 0 and "removed" in out.getvalue()
+    assert not entry.exists()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
+def test_menu_entry_rejects_anything_else(tmp_path: Path) -> None:
+    err = io.StringIO()
+    code = cli.main(["menu-entry", "maybe"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "usage" in err.getvalue()
+
+
+def test_menu_entry_is_linux_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    err = io.StringIO()
+    code = cli.main(["menu-entry", "enable"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
+
+
 def test_keys_set_stores_both_targets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The prompts fill the client-id and secret targets; nothing lands on argv."""
     import builtins
@@ -466,3 +510,55 @@ def test_notify_usage_and_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     err = io.StringIO()
     code = cli.main(["notify", "hi"], store=store(), local_appdata=str(tmp_path), err=err)
     assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
+
+
+def test_gui_command_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gui command refuses bad arguments on Linux; the guard runs everywhere,
+    before anything imports PySide6."""
+    if sys.platform == "linux":
+        err = io.StringIO()
+        code = cli.main(["gui", "--x"], store=store(), local_appdata=str(tmp_path), err=err)
+        assert code == cli.EXIT_USAGE and "no arguments" in err.getvalue()
+    monkeypatch.setattr(sys, "platform", "win32")
+    err = io.StringIO()
+    code = cli.main(["gui"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
+
+
+def test_compute_tray_state_follows_the_wx_tray_order() -> None:
+    """Syncing wins, then error, then warning, else ok; a child that was up and
+    is gone is error; starting up is ok."""
+
+    def state(**overrides: Any) -> str:
+        base: dict[str, Any] = {
+            "child_up": True,
+            "child_running": True,
+            "was_up": True,
+            "summary": None,
+            "sync_held": False,
+        }
+        return cli.compute_tray_state(**{**base, **overrides})
+
+    warning = {
+        "overall_health": "ok",
+        "connections": [{"health": "ok", "needs_action": True}],
+    }
+    error = {"overall_health": "error", "connections": []}
+    healthy = {"overall_health": "ok", "connections": [{"health": "ok"}]}
+    assert state(sync_held=True, summary=warning) == "syncing"
+    assert state(summary=error) == "error"
+    assert state(summary=warning) == "warning"
+    assert state(summary=healthy) == "ok"
+    assert state(summary=None) == "ok"  # the poll could not read: keep what we know
+    assert state(child_up=False, child_running=False, was_up=True) == "error"
+    assert state(child_up=False, child_running=True, was_up=True) == "ok"  # restarting
+    assert state(child_up=False, child_running=False, was_up=False) == "ok"  # starting
+
+
+def test_tray_tooltip_names_the_state_and_the_url() -> None:
+    assert cli.tray_tooltip("ok", 8765) == "Dashboard: http://127.0.0.1:8765/"
+    assert cli.tray_tooltip("syncing", 8765) == "Syncing\u2026 Dashboard: http://127.0.0.1:8765/"
+    assert cli.tray_tooltip("warning", 8765) == "Needs attention. Dashboard: http://127.0.0.1:8765/"
+    assert cli.tray_tooltip("error", 8765) == "Sync error. Dashboard: http://127.0.0.1:8765/"
+    assert cli.tray_tooltip("error", None) == "dashboard stopped unexpectedly"
+    assert cli.tray_tooltip("ok", None) == "starting\u2026"
