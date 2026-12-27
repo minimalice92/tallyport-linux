@@ -33,6 +33,7 @@ def test_summary_shape(master_db: Path) -> None:
     assert all("nickname" in a and "group" in a and "balance" in a for a in d["accounts"])
     assert isinstance(d["recent"], list)
     assert d["connections"]
+    assert all(c.get("connection_id") for c in d["connections"])  # the window re-logins through it
 
 
 def test_hidden_groups_stay_hidden(tmp_path: Path, master_db: Path) -> None:

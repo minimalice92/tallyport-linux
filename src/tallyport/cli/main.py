@@ -6,6 +6,7 @@ need standard input and output.
     <cli> mcp-http                the MCP server over Streamable HTTP (the tray runs it)
     <cli> tray                    the Linux tray presence (SNI icon, dashboard on click)
     <cli> autostart enable|disable  the tray at login (XDG autostart folder, Linux)
+    <cli> menu-entry enable|disable  the window in the apps menu (XDG applications folder, Linux)
     <cli> keys status|set [...]     the Plaid keys in the secret store (prompts)
     <cli> notify SUMMARY [--body]   one desktop notification (Linux)
     <cli> query "SQL" [...]       read-only SQL over the views (tallyport.reader.cli)
@@ -23,7 +24,8 @@ import contextlib
 import logging
 import sys
 import threading
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import FrameType
 from typing import Any, BinaryIO, Final, TextIO
@@ -42,6 +44,7 @@ EXIT_OK: Final = 0
 EXIT_USAGE: Final = 64
 EXIT_INTERNAL: Final = 70
 READER_COMMANDS: Final = ("query", "describe", "views")
+_PACKAGE: Final = __name__.split(".", 1)[0]  # the package, never spelled out (child.py's rule)
 
 
 class _Sink:
@@ -68,11 +71,14 @@ class _Sink:
 def _usage(ident: Identity) -> str:
     prog = ident.exe_cli.removesuffix(".exe")
     return (
-        f"usage: {prog} {{mcp,mcp-http,tray,autostart,keys,notify,query,describe,views}} ...\n"
+        f"usage: {prog} {{mcp,mcp-http,tray,gui,autostart,menu-entry,"
+        "keys,notify,query,describe,views}} ...\n"
         "  mcp                  serve the read-only MCP server over stdio\n"
         "  mcp-http             serve it over Streamable HTTP until stopped (the tray runs this)\n"
-        "  tray                 the Linux tray presence: icon, dashboard on click, menu with Quit\n"
+        "  tray                 the Linux tray presence: icon, window on click, menu with Quit\n"
+        "  gui                  the Linux window: status, connections, accounts, settings (Qt)\n"
         "  autostart enable|disable  run the tray at login (XDG autostart folder, Linux)\n"
+        "  menu-entry enable|disable  the apps-menu entry that opens the window (Linux)\n"
         "  keys status|set       the Plaid keys in the secret store (prompts, never arguments)\n"
         "  notify SUMMARY [--body TEXT]  one desktop notification (Linux)\n"
         '  query "SQL"          read-only SQL over the views (see query --help)\n'
@@ -82,6 +88,93 @@ def _usage(ident: Identity) -> str:
 
 
 TRAY_POLL_S: Final = 0.25
+TRAY_STATE_POLL_S: Final = 12.0  # how often the tray re-reads the child's summary
+TRAY_ACTION_HEALTH: Final = frozenset({"login_required", "needs_action", "disconnected"})
+
+
+def gui_lock_path(ident: Identity) -> Path:
+    """The lock the window process holds while it is open (the tray's click probe)."""
+    from tallyport.platform.linux import state_dir
+
+    return state_dir(ident) / "gui.lock"
+
+
+def _launch_gui() -> bool:
+    """Start the window as its own process; False when Qt isn't installed."""
+    import importlib.util
+    import subprocess
+
+    if importlib.util.find_spec("PySide6") is None:
+        log.info("PySide6 is not installed; the click falls back to the dashboard")
+        return False
+    try:
+        subprocess.Popen(  # noqa: S603 (fixed executable, list arguments)
+            [sys.executable, "-m", f"{_PACKAGE}.cli", "gui"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        log.warning("the window could not be started")
+        return False
+    return True
+
+
+def compute_tray_state(
+    *,
+    child_up: bool,
+    child_running: bool,
+    was_up: bool,
+    summary: Mapping[str, Any] | None,
+    sync_held: bool,
+) -> str:
+    """The tray icon state, in the Windows wx tray's order (ui/traystate.py):
+    syncing wins, then error, then warning, else ok. `summary` is the child's
+    dashboard JSON (None when the poll can't read it); `sync_held` is the worker's
+    sync lock held by another process."""
+    if child_up and sync_held:
+        return "syncing"
+    if child_up and summary is not None:
+        connections = summary.get("connections") or []
+        if summary.get("overall_health") == "error" or any(
+            c.get("health") == "error" for c in connections
+        ):
+            return "error"
+        if any(c.get("needs_action") or c.get("health") in TRAY_ACTION_HEALTH for c in connections):
+            return "warning"
+    if not child_up and was_up and not child_running:
+        return "error"
+    return "ok"
+
+
+def tray_tooltip(state: str, port: int | None) -> str:
+    """The tooltip text for one state: what's happening, plus the URL when up."""
+    if port is None:
+        return "dashboard stopped unexpectedly" if state == "error" else "starting\u2026"
+    url = f"Dashboard: http://127.0.0.1:{port}/"
+    if state == "syncing":
+        return f"Syncing\u2026 {url}"
+    if state == "warning":
+        return f"Needs attention. {url}"
+    if state == "error":
+        return f"Sync error. {url}"
+    return url
+
+
+def _fetch_summary(port: int) -> dict[str, Any] | None:
+    """The child's dashboard summary, or None when it can't be read (the tray
+    keeps the state it last could see and tries again on the next poll)."""
+    import json
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/summary", timeout=2.0) as res:
+            value = json.loads(res.read().decode("utf-8"))
+    except Exception as ex:
+        log.debug("dashboard summary poll failed: %s", type(ex).__name__)
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _run_tray(
@@ -94,9 +187,10 @@ def _run_tray(
 ) -> int:
     """The Linux tray presence: the MCP HTTP child plus an SNI tray icon.
 
-    The icon opens the dashboard on click; the context menu's Quit item ends
-    the tray, as do Ctrl+C, the quit signal file and the `stop` event.
-    Windows keeps the wx tray (tallyport.ui): no SNI there.
+    The icon opens the Qt window on click — the web dashboard when Qt isn't
+    installed; the context menu's Quit item ends the tray, as do Ctrl+C, the quit
+    signal file and the `stop` event. Windows keeps the wx tray (tallyport.ui):
+    no SNI there.
     """
     if sys.platform != "linux":
         err.write("tray is Linux-only: on Windows the tray is the wx app (the ui module)\n")
@@ -106,7 +200,7 @@ def _run_tray(
         return EXIT_USAGE
 
     from tallyport.mcp import child as child_mod
-    from tallyport.platform.linux import FileLock, state_dir
+    from tallyport.platform.linux import FileLock, state_dir, sync_lock_path
     from tallyport.platform.sni import JeepneyBus, TrayApp, TrayError
     from tallyport.ui.platform import QuitSignal
 
@@ -119,56 +213,78 @@ def _run_tray(
     bus = JeepneyBus()
     child = child_mod.HttpChild(ident=ident, local_appdata=local_appdata)
 
-    def open_dashboard() -> None:
+    def open_window() -> None:
+        """The click: the Qt window when it isn't open, else the web dashboard."""
         port = child.port
         if port is None:
             log.warning("dashboard not up yet; click ignored")
+            return
+        if FileLock(gui_lock_path(ident)).is_held_elsewhere():
+            log.info("the window is already open")
+            return
+        if _launch_gui():
             return
         import webbrowser
 
         webbrowser.open(f"http://127.0.0.1:{port}/")
 
-    app = TrayApp(ident, bus=bus, on_activate=open_dashboard, on_quit=stop_event.set)
+    app = TrayApp(ident, bus=bus, on_activate=open_window, on_quit=stop_event.set)
 
     def watch() -> None:
-        """Mirror the child into the icon: status, state colour and the URL."""
+        """Mirror the child into the icon: status, state colour and the URL.
+
+        The sync lock is probed every tick (it is one flock syscall); the child's
+        summary is read over loopback every TRAY_STATE_POLL_S and feeds the
+        warning/error states. A poll that can't be read changes nothing."""
         applied: tuple[str | None, str] = (None, "")
         was_up = False
         notified = False
+        summary: dict[str, Any] | None = None
+        sync_held = False
+        next_poll = 0.0
         while not stop_event.is_set():
             if quit_signal.is_set():
                 stop_event.set()
                 return
             port = child.port
-            status = "Active" if port is not None else "Passive"
+            child_up = port is not None
+            status = "Active" if child_up else "Passive"
             if port is not None:
-                text = f"Dashboard: http://127.0.0.1:{port}/"
+                if not was_up:
+                    next_poll = 0.0  # just came up: read the summary at once
                 was_up, notified = True, False
-                app.set_state("ok")
+                sync_held = FileLock(sync_lock_path(ident, local_appdata)).is_held_elsewhere()
+                if time.monotonic() >= next_poll:
+                    next_poll = time.monotonic() + TRAY_STATE_POLL_S
+                    summary = _fetch_summary(port)
             else:
-                text = "starting\u2026"
-                if was_up and not child.running:
-                    # the dashboard came up once and is gone now: red, and say so once
-                    text = "dashboard stopped unexpectedly"
-                    app.set_state("error")
-                    if not notified:
-                        notified = True
-                        try:
-                            from tallyport.platform.notify import notify
+                summary, sync_held = None, False
+                if was_up and not child.running and not notified:
+                    # the dashboard came up once and is gone now: say so once
+                    notified = True
+                    try:
+                        from tallyport.platform.notify import notify
 
-                            notify(
-                                bus,
-                                ident=ident,
-                                summary=f"{ident.display_name} dashboard stopped",
-                                body=(
-                                    "The local dashboard is not running. "
-                                    "Restart the tray to bring it back."
-                                ),
-                            )
-                        except Exception as ex:
-                            log.warning("desktop notification failed: %s", type(ex).__name__)
-                else:
-                    app.set_state("ok")
+                        notify(
+                            bus,
+                            ident=ident,
+                            summary=f"{ident.display_name} dashboard stopped",
+                            body=(
+                                "The local dashboard is not running. "
+                                "Restart the tray to bring it back."
+                            ),
+                        )
+                    except Exception as ex:
+                        log.warning("desktop notification failed: %s", type(ex).__name__)
+            state = compute_tray_state(
+                child_up=child_up,
+                child_running=child.running,
+                was_up=was_up,
+                summary=summary,
+                sync_held=sync_held,
+            )
+            app.set_state(state)
+            text = tray_tooltip(state, port)
             if status != applied[0] or text != applied[1]:
                 app.set_status(status)
                 app.set_tooltip(ident.display_name, text)
@@ -236,6 +352,37 @@ def _run_autostart(
         out.write("removed the startup entry\n")
     else:
         out.write("no startup entry was installed\n")
+    return EXIT_OK
+
+
+def _run_menu_entry(
+    args: Sequence[str],
+    *,
+    ident: Identity,
+    directory: Path | None,
+    out: TextIO,
+    err: TextIO,
+) -> int:
+    """`menu-entry enable|disable`: the window's apps-menu entry (Linux only).
+
+    The entry runs `env PYTHONPATH=<src> <python> -m <pkg>.cli gui`, so the apps menu
+    opens the window straight from a checkout with nothing installed.
+    """
+    if sys.platform != "linux":
+        err.write("menu-entry is Linux-only: on Windows the installer adds the Start menu\n")
+        return EXIT_USAGE
+    if len(args) != 1 or args[0] not in ("enable", "disable"):
+        err.write("usage: menu-entry enable|disable\n")
+        return EXIT_USAGE
+    from tallyport.platform import autostart
+
+    if args[0] == "enable":
+        path = autostart.enable_menu(ident, directory=directory)
+        out.write(f"the apps-menu entry is installed: {path}\n")
+    elif autostart.disable_menu(ident, directory=directory):
+        out.write("removed the apps-menu entry\n")
+    else:
+        out.write("no apps-menu entry was installed\n")
     return EXIT_OK
 
 
@@ -310,6 +457,31 @@ def _run_keys(
     return EXIT_OK
 
 
+def _run_gui(
+    args: Sequence[str],
+    *,
+    store: SecretStore,
+    ident: Identity,
+    db_path: Path | None,
+    local_appdata: str | None,
+    err: TextIO,
+) -> int:
+    """`gui`: the Linux window (Qt). Windows keeps the wx window (the ui module).
+
+    The guards run before anything imports PySide6, so the command's usage and
+    the platform guard work everywhere, including where Qt is not installed.
+    """
+    if sys.platform != "linux":
+        err.write("gui is Linux-only: on Windows the window is the wx app (the ui module)\n")
+        return EXIT_USAGE
+    if args:
+        err.write("gui takes no arguments\n")
+        return EXIT_USAGE
+    from tallyport.gui import run
+
+    return run(ident=ident, store=store, db_path=db_path, local_appdata=local_appdata)
+
+
 def _run_notify(args: Sequence[str], *, ident: Identity, out: TextIO, err: TextIO) -> int:
     """`notify SUMMARY [--body TEXT]`: one freedesktop desktop notification (Linux).
 
@@ -372,6 +544,7 @@ def main(
     err: TextIO | None = None,
     stop: threading.Event | None = None,
     autostart_dir: Path | None = None,
+    menu_dir: Path | None = None,
 ) -> int:
     ident = ident or identity()
     args = list(sys.argv[1:] if argv is None else argv)
@@ -428,11 +601,28 @@ def main(
                 stop=stop,
                 err=err or sys.stderr,
             )
+        if command == "gui":
+            return _run_gui(
+                args[1:],
+                store=the_store,
+                ident=ident,
+                db_path=db_path,
+                local_appdata=local_appdata,
+                err=err or sys.stderr,
+            )
         if command == "autostart":
             return _run_autostart(
                 args[1:],
                 ident=ident,
                 directory=autostart_dir,
+                out=out or sys.stdout,
+                err=err or sys.stderr,
+            )
+        if command == "menu-entry":
+            return _run_menu_entry(
+                args[1:],
+                ident=ident,
+                directory=menu_dir,
                 out=out or sys.stdout,
                 err=err or sys.stderr,
             )
