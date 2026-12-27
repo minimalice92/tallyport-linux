@@ -227,7 +227,7 @@ class GitHubUpdateChecker:
         try:
             with self._client_factory() as client:
                 resp = client.get(self._feed, headers=headers)
-                if resp.is_redirect:
+                if resp.has_redirect_location:  # is_redirect is true for 304 as well
                     # A renamed repository redirects; follow once, and only within the API.
                     target = str(resp.next_request.url) if resp.next_request else ""
                     if not _https_host(target, API_HOSTS):

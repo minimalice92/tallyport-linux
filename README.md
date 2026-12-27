@@ -57,7 +57,7 @@ pip install --require-hashes --no-deps -r requirements/runtime.txt dist/tallypor
 PYTHONPATH=src .venv/bin/python -m tallyport.cli tray
 ```
 
-The tray icon appears in your system tray. **Click** it to open the Tallyport window — General, Connections, Accounts and Settings tabs. Without PySide6 installed the click falls back to the read-only web dashboard on `127.0.0.1:47815` (the tooltip shows the exact URL). **Right-click** it for the menu: Open Dashboard and Quit. The icon carries four states — ok (teal), syncing (blue), warning (amber) and error (red, when the dashboard stops unexpectedly, with a desktop notification).
+The tray icon appears in your system tray. One process shows the tray icon and the window: `tray` starts it in the tray, `gui` opens the window (or shows the window of the running one), and `tray --quit` ends it. **Click** the icon to open the Tallyport window: a sidebar with General, Connections, Activity and Settings, and Help and About below them. **Right-click** it for the menu: Sync now, Re-login to a bank when it needs you, Open Tallyport, Connections, Activity, Settings, Help, Pause syncing and Exit. The icon carries four states: ok (green), syncing (blue), warning (amber) and error (red, with a desktop notification).
 
 The console CLI works the same as on Windows:
 
@@ -107,7 +107,7 @@ A sync run is the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.w
 
 ## Network connections
 
-Tallyport talks only to Plaid's API (`sandbox.plaid.com` or `production.plaid.com`) and Plaid Link (`cdn.plaid.com`, loaded by your browser), for syncing and connecting banks, and to `api.github.com` once a day to check for a new release. Nothing about you or your data is sent. The dashboard and the MCP connection listen only on `127.0.0.1` unless you allow other devices. There is no telemetry or analytics. See [PRIVACY.md](PRIVACY.md).
+Tallyport talks only to Plaid's API (`sandbox.plaid.com` or `production.plaid.com`) and Plaid Link (`cdn.plaid.com`, loaded by your browser), for syncing and connecting banks, and to `api.github.com` once a day to check for a new release. Nothing about you or your data is sent. The MCP connection listens only on `127.0.0.1` unless you allow other devices. There is no telemetry or analytics. See [PRIVACY.md](PRIVACY.md).
 
 ## Where things live
 
@@ -129,7 +129,7 @@ Run `autostart disable` and `menu-entry disable`, then remove the checkout and i
 
 ## More documentation
 
-- [Linux guide](docs/linux.md) · [Set up Plaid](docs/plaid-setup.md) · [User guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md) · [Security](docs/security.md)
+- [Linux guide](docs/linux.md) · [Set up Plaid](docs/plaid-setup.md) · [User guide](docs/user-guide-linux.md) · [Troubleshooting](docs/troubleshooting.md) · [Security](docs/security.md)
 - [Integration guide](docs/integration.md) · [Schema reference](docs/schema.md) · [AI access](docs/ai-access.md)
 - For contributors: [Development](docs/development.md) · [Architecture](docs/architecture.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 

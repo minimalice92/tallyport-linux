@@ -20,6 +20,7 @@ from tallyport.contracts.worker import (
     Trigger,
     WorkerStatus,
 )
+from tallyport.testing import fixture_db
 from tallyport.testing.fakes import MemorySecretStore
 from tallyport.ui import errors, formatting, pause, wiring
 from tallyport.ui.app import parse_args, split_action
@@ -336,3 +337,28 @@ def test_keys_adapter(identity: Identity) -> None:
     assert k.has_backup_passphrase()
     k.save_backup_passphrase("x" * 12)
     assert [c[0] for c in calls] == ["note", "save", "pass"]
+
+
+def test_the_last_sync_skips_runs_that_only_linked_a_bank() -> None:
+    conn = fixture_db.build(None, transactions=20)
+    data = TrayData(conn)
+    before = data.last_run()
+
+    def add_run(trigger: str, phase: str) -> int:
+        run_id = conn.execute(
+            "INSERT INTO sync_runs (trigger, started_at, finished_at, result, app_version, refresh)"
+            " VALUES (?, '2026-07-01T00:00:00Z', '2026-07-01T00:00:01Z', 'ok', 'x', 0)",
+            (trigger,),
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO sync_run_items (run_id, item_id, result, phase, started_at)"
+            " VALUES (?, 'item_tartan', 'ok', ?, '2026-07-01T00:00:00Z')",
+            (run_id, phase),
+        )
+        return int(run_id)
+
+    add_run("link", "link")
+    assert data.last_run() == before
+    first_sync = add_run("link", "detail")
+    last = data.last_run()
+    assert last is not None and last.run_id == first_sync

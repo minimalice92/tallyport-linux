@@ -226,7 +226,7 @@ def test_general_model() -> None:
     )
     run = RunRow(3, "schedule", NOW, NOW, "partial", "X", False)
     m = general.general_model(s, run, NOW + dt.timedelta(hours=3), "", TRIAL_LIMITS, NOW)
-    assert m.headline == "1 bank connection(s) need your attention."
+    assert m.headline == "Family login needs your attention."
     assert [b.health for b in m.banks] == [
         "Up to date",
         "Needs re-login",
@@ -240,6 +240,13 @@ def test_general_model() -> None:
     assert m.next_sync.startswith("Next sync: ")
     assert m.last_result.startswith("Last sync: ") and "some banks" in m.last_result
     assert m.data_as_of.startswith("Data as of ")
+
+
+def test_before_the_first_sync_nothing_is_overdue() -> None:
+    m = general.general_model(
+        status(bank(data_as_of=None), data_as_of=None), None, None, "", TRIAL_LIMITS, NOW
+    )
+    assert m.headline == "Nothing has been synced yet." and m.data_as_of == ""
 
 
 def test_general_headlines_and_next_sync() -> None:
@@ -405,8 +412,8 @@ def test_controller_relogin_pause_and_wake(
     c.on_job_done.append(lambda r: results.append(r.exit_code))
     assert c.relogin("item_houndstooth")
     assert spawner.last.args[1:4] == ["relogin", "--item", "item_houndstooth"]
-    assert not c.relogin("item_houndstooth")  # busy
-    assert "busy" in win.messages[-1].text
+    assert not c.relogin("item_houndstooth")  # waits for the browser
+    assert "browser" in win.messages[-1].text
     spawner.last.finish(0)
     clock.t += 2
     c.tick()

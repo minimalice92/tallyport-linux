@@ -184,3 +184,50 @@ def test_encode_value_helper() -> None:
     assert encode_value("abc") == "abc"
     with pytest.raises(ValueError):
         encode_value("")
+
+
+def _api(ss: FakeSecretService, **kw: object) -> SecretStorageApi:
+    return SecretStorageApi(IDENT, ss.module(), errors=(FakeSecretError,), **kw)  # type: ignore[arg-type]
+
+
+def test_a_locked_keyring_is_unavailable_never_no_key_stored(
+    store: LinuxSecretStore, ss: FakeSecretService
+) -> None:
+    store.set(IDENT.cred_db_key, SECRET)
+    ss.collection.locked = True
+    with pytest.raises(SecretUnavailable):
+        store.get(IDENT.cred_db_key)
+    assert ("unlock", "") not in ss.collection.calls  # a background process never prompts
+
+
+def test_the_window_asks_to_unlock(ss: FakeSecretService) -> None:
+    api = _api(ss, interactive=True)
+    api.write("credtest/x", SECRET)
+    ss.collection.locked = True
+    assert api.read("credtest/x") == SECRET
+    ss.collection.locked, ss.collection.unlockable = True, False  # the dialog was closed
+    with pytest.raises(SecretUnavailable):
+        api.read("credtest/x")
+
+
+def test_waits_for_a_keyring_that_starts_late_then_gives_up(ss: FakeSecretService) -> None:
+    slept: list[float] = []
+    api = _api(ss, wait_s=5.0, sleep=slept.append)
+    ss.missing = 3
+    assert api.read("credtest/x") is None
+    assert len(slept) == 3
+    ss.missing = 99  # gone later on: say so at once, the window must not hang
+    with pytest.raises(SecretUnavailable):
+        api.read("credtest/x")
+    assert len(slept) == 3
+
+
+def test_every_bus_connection_is_closed(store: LinuxSecretStore, ss: FakeSecretService) -> None:
+    store.set(IDENT.cred_db_key, SECRET)
+    store.get(IDENT.cred_db_key)
+    store.delete(IDENT.cred_db_key)
+    ss.missing = 1
+    with pytest.raises(SecretUnavailable):
+        store.get(IDENT.cred_db_key)
+    assert len(ss.connections) == 4
+    assert all(c.closed for c in ss.connections)

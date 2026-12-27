@@ -67,6 +67,7 @@ from tallyport.sync.engine import Engine
 from tallyport.sync.replace import suggest_from_db
 from tallyport.sync.state import SqlStateSource
 from tallyport.ui import glossary
+from tallyport.worker.cancel import FileCancel
 from tallyport.worker.environment import resolve_environment
 from tallyport.worker.services import (
     AccountNotPurgeableError,
@@ -431,6 +432,9 @@ class RealWorkerServices:
             on_deselected=self._exclude_deselected,
             identity=self.identity,
             text=link_text,
+            cancelled=FileCancel(
+                self.identity.cancel_path(self.local_appdata), run_id, poll_s=0.0
+            ).cancelled,
         )
 
     def record_linked_item(self, run_id: int, item_id: str) -> None:

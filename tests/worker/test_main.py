@@ -41,6 +41,7 @@ from tallyport.contracts.worker import (
 from tallyport.storage.keys import KeyMissing
 from tallyport.storage.migrator import SchemaTooNew
 from tallyport.testing.fakes import FakeMutex, FakeScheduler
+from tallyport.worker import activity
 from tallyport.worker import main as wm
 from tallyport.worker import schedule as sch
 from tallyport.worker.cancel import request_cancel
@@ -469,6 +470,28 @@ def test_timings_and_update_check_failures_never_fail_a_run(h: Harness) -> None:
     h.svc.timings_error = True
     h.svc.release = RuntimeError("offline")
     assert h.run("sync") == ExitCode.OK
+
+
+def test_the_lock_holder_says_what_it_does(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tray tells a sync from a link that waits for the browser by this file."""
+    path = IDENT.activity_path(str(h.tmp))
+    seen: list[activity.Activity | None] = []
+    real = h.svc.link_session
+
+    def link_session(run_id: int) -> Any:
+        seen.append(activity.read(path))
+        return real(run_id)
+
+    monkeypatch.setattr(h.svc, "link_session", link_session)
+    assert h.run("link") == ExitCode.OK
+    (a,) = seen
+    assert a is not None and a.linking and a.command == "link" and a.run_id == 1 and a.pid
+    assert not path.exists()  # gone with the lock
+
+    path.write_text("{broken", encoding="utf-8")
+    assert activity.read(path) is None
+    path.write_text('{"version": 99, "command": "link"}', encoding="utf-8")
+    assert activity.read(path) is None
 
 
 def test_link_new_bank(h: Harness) -> None:

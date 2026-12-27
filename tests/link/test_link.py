@@ -21,6 +21,7 @@ from tallyport import branding
 from tallyport.contracts.platform import SecretUnavailable
 from tallyport.contracts.provider import ProviderError
 from tallyport.contracts.services import LinkMode, LinkSession
+from tallyport.link import page as page_module
 from tallyport.link.page import CSP, LinkPage, PageResult
 from tallyport.link.session import (
     BUDGET_EXHAUSTED,
@@ -530,3 +531,113 @@ def test_link_port_is_not_shared() -> None:
             other.close()
     finally:
         p.close()
+
+
+# --- nobody at the page any more: the sync lock must not be held for hours ----------------------
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def serving(clock: Clock, **kw: Any) -> tuple[LinkPage, threading.Thread, list[PageResult]]:
+    p = LinkPage("link-sandbox-x", lambda r: (True, "link.done"), clock=clock)
+    out: list[PageResult] = []
+    t = threading.Thread(target=lambda: out.append(p.serve(4 * 3600, **kw)), daemon=True)
+    t.start()
+    return p, t, out
+
+
+def post(p: LinkPage, name: str) -> int:
+    return request(p.url.removesuffix("link.html") + name, "POST", {})[0]
+
+
+def test_closing_the_tab_ends_the_wait_but_a_reload_does_not() -> None:
+    clock = Clock()
+    p, t, out = serving(clock)
+    request(p.url)
+    assert post(p, "closed") == 204
+    assert request(p.url)[0] == 200  # a reload: closed, then asked for again
+    clock.now += 60
+    t.join(1)
+    assert t.is_alive() and out == []
+    assert post(p, "closed") == 204
+    clock.now += page_module.CLOSED_GRACE_S
+    t.join(5)
+    assert [r.kind for r in out] == ["gone"]
+
+
+def test_a_page_never_opened_or_silent_for_long_ends_the_wait() -> None:
+    clock = Clock()
+    p, t, out = serving(clock)
+    clock.now += page_module.OPEN_WITHIN_S
+    t.join(5)
+    assert [r.kind for r in out] == ["gone"]
+
+    p, t, out = serving(clock)
+    request(p.url)
+    clock.now += page_module.SILENT_S - 1
+    assert post(p, "alive") == 204  # a slow bank sign-in: still there
+    clock.now += page_module.SILENT_S - 1
+    t.join(1)
+    assert t.is_alive()
+    clock.now += 1
+    t.join(5)
+    assert [r.kind for r in out] == ["gone"]
+
+
+def test_the_app_can_stop_waiting() -> None:
+    stop = threading.Event()
+    _, t, out = serving(Clock(), cancelled=stop.is_set)
+    stop.set()
+    t.join(5)
+    assert [r.kind for r in out] == ["cancelled"]
+
+
+def test_a_result_being_saved_is_never_abandoned() -> None:
+    """Exchange first (rule 17): once the bank said yes, nothing may drop the token."""
+    clock, stop = Clock(), threading.Event()
+    entered, finish = threading.Event(), threading.Event()
+
+    def slow(r: PageResult) -> tuple[bool, str]:
+        entered.set()
+        finish.wait(10)
+        return True, "link.done"
+
+    p = LinkPage("link-sandbox-x", slow, clock=clock)
+    out: list[PageResult] = []
+    t = threading.Thread(target=lambda: out.append(p.serve(60, stop.is_set)), daemon=True)
+    t.start()
+    b = threading.Thread(target=request, args=(result_url(p.url), "POST", SUCCESS), daemon=True)
+    b.start()
+    assert entered.wait(5)
+    stop.set()
+    clock.now += 10 * 3600
+    t.join(1)
+    assert t.is_alive()
+    finish.set()
+    t.join(5)
+    b.join(5)
+    assert [r.kind for r in out] == ["success"]
+
+
+def test_the_page_says_when_it_goes() -> None:
+    p = LinkPage("t", lambda r: (True, "x"))
+    try:
+        body = p.html().decode()
+    finally:
+        p.close()
+    assert "pagehide" in body and 'tell("closed")' in body and "keepalive: true" in body
+
+
+def test_session_reports_a_closed_tab_as_an_exit_and_keeps_nothing() -> None:
+    fake = provider()
+    s, _, writer = session(fake)
+    s.cancelled = lambda: True
+    out = s.run(LinkMode.NEW, None, lambda url: None)
+    assert out.item_id is None and out.error_code is None
+    assert writer.commits == [] and [c.endpoint for c in fake.calls] == ["/link/token/create"]

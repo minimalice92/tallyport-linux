@@ -121,6 +121,13 @@ def test_methods_paths_and_bodies(host: mcp_http.HttpHost) -> None:
     assert call(host, method="DELETE")[0] == 405
     assert call(host, method="GET", token=None)[0] == 401  # token checked first
     assert call(host, req(1, "ping"), path="/other")[0] == 404
+
+
+def test_get_root_and_summary_are_not_served(host: mcp_http.HttpHost) -> None:
+    # GET / and GET /api/summary used to serve a local page; now they answer
+    # like any other unknown GET path, and never 200.
+    assert call(host, method="GET", path="/", token=None)[0] != 200
+    assert call(host, method="GET", path="/api/summary", token=None)[0] != 200
     status, _, body = call(host, raw=b"{nope")
     assert status == 200 and json.loads(body)["error"]["code"] == protocol.PARSE_ERROR
     status, _, body = call(host, raw=b"\xff\xfe")

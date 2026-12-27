@@ -4,8 +4,7 @@
 - `SystemdScheduler` implements `contracts.platform.Scheduler` with systemd user
   units named `Identity.task_name`: a oneshot service and a timer with one
   `OnCalendar=` line per scheduled time. `Persistent=true` covers the
-  catch-up-after-sleep rule and, since a missed run fires when the user session
-  starts, `at_logon` as well.
+  catch-up-after-sleep rule, `OnStartupSec=` the sync when the user signs in.
 - `FileLock` is the NamedMutex-shaped lock (both the sync mutex and the database
   lock): an `fcntl.flock` on one file. Like the Windows mutex and file lock, the
   kernel drops it when the process exits, so a crashed worker never leaves a stale
@@ -32,11 +31,21 @@ from typing import Final
 
 from tallyport.branding import Identity
 from tallyport.contracts.platform import Schedule
+from tallyport.contracts.worker import ExitCode
 from tallyport.platform import SchedulerError
 
 log = logging.getLogger(__name__)
 
 SYSTEMCTL_TIMEOUT_S: Final = 30.0
+LOGON_DELAY: Final = "2min"  # let the desktop unlock the keyring first
+# Not failures to systemd: skipped, paused, cancelled, or a bank that needs the user.
+# The app tells those itself, in words.
+_NOT_FAILURES: Final = (
+    ExitCode.NEEDS_USER,
+    ExitCode.SKIPPED_RUNNING,
+    ExitCode.SKIPPED_PAUSED,
+    ExitCode.CANCELLED,
+)
 
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[bytes]"]
 
@@ -124,19 +133,24 @@ class SystemdScheduler:
         return (
             "[Unit]\n"
             f"Description={self.identity.display_name} sync worker\n"
+            # A container that shares the home folder sees these units too.
+            "ConditionVirtualization=!container\n"
             "[Service]\n"
             "Type=oneshot\n"
+            f"SuccessExitStatus={' '.join(str(int(c)) for c in _NOT_FAILURES)}\n"
             f"WorkingDirectory={Path(worker_path).parent}\n"
             f"ExecStart={worker_path}\n"
         )
 
     def timer_text(self, schedule: Schedule) -> str:
         times = "".join(f"OnCalendar=*-*-* {t:%H:%M}:00\n" for t in dict.fromkeys(schedule.times))
+        logon = f"OnStartupSec={LOGON_DELAY}\n" if schedule.at_logon else ""
         return (
             "[Unit]\n"
             f"Description={self.identity.display_name} sync timer\n"
+            "ConditionVirtualization=!container\n"
             "[Timer]\n"
-            f"{times}"
+            f"{times}{logon}"
             f"Persistent={'true' if schedule.on_wake else 'false'}\n"
             f"Unit={self.task_name}.service\n"
             "[Install]\n"
@@ -183,19 +197,36 @@ class SystemdScheduler:
     def is_registered(self) -> bool:
         return (self._unit_dir / f"{self.task_name}.timer").exists()
 
+    def is_current(self, schedule: Schedule, worker_path: str) -> bool:
+        """The unit files on disk are exactly what `register` would write now."""
+        for name, text in (
+            (f"{self.task_name}.service", self.service_text(worker_path)),
+            (f"{self.task_name}.timer", self.timer_text(schedule)),
+        ):
+            try:
+                if (self._unit_dir / name).read_text() != text:
+                    return False
+            except OSError:
+                return False
+        return True
+
     def next_run(self) -> dt.datetime | None:
-        """The timer's next fire, local time; None when unknown or not registered."""
+        """The timer's next fire, local time; None when unknown or not registered.
+
+        Asked for as a Unix time ("@1798376400"): without --timestamp systemctl prints
+        a date in the user's own format and time zone name."""
         res = self._systemctl(
-            "show", f"{self.task_name}.timer", "-p", "NextElapseUSecRealtime", "--value"
+            "show",
+            f"{self.task_name}.timer",
+            "-p",
+            "NextElapseUSecRealtime",
+            "--value",
+            "--timestamp=unix",
         )
-        text = _decode(res.stdout).strip()
-        if res.returncode != 0 or not text or text == "n/a":
+        text = _decode(res.stdout).strip().removeprefix("@")
+        if res.returncode != 0 or not text.isdigit():
             return None
-        try:
-            micros = int(text)
-        except ValueError:
-            return None
-        return dt.datetime.fromtimestamp(micros / 1_000_000, tz=dt.UTC).astimezone()
+        return dt.datetime.fromtimestamp(int(text), tz=dt.UTC).astimezone()
 
 
 class FileLock:
@@ -270,7 +301,7 @@ class FileLock:
 def database_in_use(path: Path) -> bool:
     """True when another process has `path` open: scan /proc for fd links, the
     Linux equivalent of the Windows rename probe (any open handle counts, SQLite
-    included; this process's own handles are skipped)."""
+    included, this process's own as well: the app closes its data before a restore)."""
     target = str(Path(path).resolve())
     try:
         procs = [p for p in Path("/proc").iterdir() if p.name.isdigit()]

@@ -20,8 +20,10 @@ from typing import Final
 APP_ID: Final = "tallyport"  # stable; never changes, even if the display name does
 DISPLAY_NAME: Final = "Tallyport"
 PUBLISHER: Final = "The Tallyport contributors"
-SOURCE_URL: Final = "https://github.com/minimalice92/tallyport"
-UPDATE_FEED_URL: Final = "https://api.github.com/repos/minimalice92/tallyport/releases/latest"
+# Windows and Linux are released from their own repositories.
+_REPOSITORY: Final = "minimalice92/tallyport" + ("" if sys.platform == "win32" else "-linux")
+SOURCE_URL: Final = f"https://github.com/{_REPOSITORY}"
+UPDATE_FEED_URL: Final = f"https://api.github.com/repos/{_REPOSITORY}/releases/latest"
 NOT_AFFILIATED: Final = "Not affiliated with or endorsed by Plaid Inc."
 LICENSE_ID: Final = "Apache-2.0"
 
@@ -143,6 +145,10 @@ class Identity:
 
     def cancel_path(self, local_appdata: str | None = None) -> Path:
         return self.data_dir(local_appdata) / "cancel.request"
+
+    def activity_path(self, local_appdata: str | None = None) -> Path:
+        """What the worker holding the sync lock is doing (worker.activity)."""
+        return self.data_dir(local_appdata) / "activity.json"
 
     def log_dir(self, local_appdata: str | None = None) -> Path:
         return self.data_dir(local_appdata) / "logs"

@@ -56,7 +56,9 @@ class FakeSystemctl:
         if verb == "show":
             if args[3] not in self.enabled:
                 return done(0, b"n/a\n")
-            return done(0, b"1798027200000000\n")
+            # What systemctl really prints: a date, or "@<seconds>" when asked for one.
+            unix = "--timestamp=unix" in args
+            return done(0, b"@1798027200\n" if unix else b"Wed 2026-12-23 05:00:00 MST\n")
         if verb == "daemon-reload":
             return done(0)
         raise AssertionError(args)
@@ -94,6 +96,30 @@ def test_persistent_off_when_wake_is_off(tmp_path: Path) -> None:
     sched = _scheduler(FakeSystemctl(), tmp_path)
     sched.register(Schedule(times=D5, on_wake=False), "/w")
     assert "Persistent=false" in (tmp_path / "acme-sync.timer").read_text()
+
+
+def test_sync_at_sign_in_is_its_own_trigger(tmp_path: Path) -> None:
+    sched = _scheduler(FakeSystemctl(), tmp_path)
+    sched.register(Schedule(times=D5, at_logon=True), "/w")
+    assert "OnStartupSec=" in (tmp_path / "acme-sync.timer").read_text()
+    sched.register(Schedule(times=D5, at_logon=False), "/w")
+    assert "OnStartupSec=" not in (tmp_path / "acme-sync.timer").read_text()
+
+
+def test_a_skipped_sync_is_not_a_failed_unit(tmp_path: Path) -> None:
+    sched = _scheduler(FakeSystemctl(), tmp_path)
+    sched.register(Schedule(times=D5), "/w")
+    assert "SuccessExitStatus=3 4 5 6\n" in (tmp_path / "acme-sync.service").read_text()
+
+
+def test_is_current_notices_old_units(tmp_path: Path) -> None:
+    sched = _scheduler(FakeSystemctl(), tmp_path)
+    schedule = Schedule(times=D5)
+    assert not sched.is_current(schedule, "/w")
+    sched.register(schedule, "/w")
+    assert sched.is_current(schedule, "/w")
+    assert not sched.is_current(Schedule(times=D5[:2]), "/w")
+    assert not sched.is_current(schedule, "/elsewhere")
 
 
 def test_register_failure_raises_scheduler_error(tmp_path: Path) -> None:

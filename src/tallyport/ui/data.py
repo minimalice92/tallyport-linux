@@ -133,6 +133,13 @@ Q_RUNS: Final = (
     " refresh FROM sync_runs WHERE trigger NOT IN ('fixture', 'migration')"
     " ORDER BY run_id DESC LIMIT ?"
 )
+# Adding or removing a bank is a run as well, but only its "link" phase: no sync. The
+# first sync after a link has the same trigger and goes further.
+Q_LAST_SYNC: Final = (
+    "SELECT MAX(r.run_id) FROM sync_runs r"  # glossary: ok
+    " WHERE r.trigger NOT IN ('fixture', 'migration') AND (r.trigger <> 'link' OR EXISTS"
+    " (SELECT 1 FROM sync_run_items i WHERE i.run_id = r.run_id AND i.phase <> 'link'))"
+)
 Q_RUN_ITEMS: Final = (
     "SELECT run_id, item_id, result, added, modified, removed, error_code,"  # glossary: ok
     " request_id FROM sync_run_items WHERE run_id IN ({marks}) ORDER BY run_id DESC, item_id"
@@ -242,8 +249,10 @@ class TrayData:
         ]
 
     def last_run(self) -> RunRow | None:
-        runs = self.runs(1)
-        return runs[0] if runs else None
+        """The last run that synced."""
+        rows = self._rows(Q_LAST_SYNC)
+        last = rows[0][0] if rows else None
+        return next((r for r in self.runs() if r.run_id == last), None)
 
     def run_items(self, run_ids: Sequence[int]) -> list[RunItemRow]:
         if not run_ids:

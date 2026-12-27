@@ -92,7 +92,9 @@ def make(
     return checker, feed, settings, clock
 
 
-def test_newer_release_found_cached_for_a_day_then_etag() -> None:
+def test_newer_release_found_cached_for_a_day_then_etag(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     def handler(req: httpx.Request) -> httpx.Response:
         if req.headers.get("If-None-Match") == '"e1"':
             return httpx.Response(304)
@@ -118,6 +120,7 @@ def test_newer_release_found_cached_for_a_day_then_etag() -> None:
     clock.now += dt.timedelta(hours=2)
     assert checker.check() == rel  # 304 with the stored ETag
     assert feed.requests[-1].headers["If-None-Match"] == '"e1"'
+    assert len(feed.requests) == 2 and "redirect" not in caplog.text  # a 304 is no redirect
     assert uc.cached_release(settings, "1.1.0") == rel
     assert uc.cached_release(settings, "1.2.0") is None
 

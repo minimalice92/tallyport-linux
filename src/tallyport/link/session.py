@@ -114,6 +114,7 @@ class LocalLinkSession:
         sleep: Callable[[float], None] = time.sleep,
         exchange_retry_s: float = EXCHANGE_RETRY_S,
         store_retry_s: float = STORE_RETRY_S,
+        cancelled: Callable[[], bool] = lambda: False,
     ) -> None:
         if not client_user_id:
             raise ValueError("client_user_id (a random per-install UUID) is required")
@@ -131,6 +132,7 @@ class LocalLinkSession:
         self.sleep = sleep
         self.exchange_retry_s = exchange_retry_s
         self.store_retry_s = store_retry_s
+        self.cancelled = cancelled  # the app's "Stop waiting" while the browser is open
         self.accounts = AccountsModule(local_clock or (lambda: clock().astimezone()))
         self.page: LinkPage | None = None  # the live page, for the caller and tests
 
@@ -185,7 +187,7 @@ class LocalLinkSession:
         self.page = page
         timeout = (link_token.expires_at - self.clock()).total_seconds()
         open_browser(page.url)
-        result = page.serve(timeout)
+        result = page.serve(timeout, self.cancelled)
 
         if result.kind != "success":
             return LinkOutcome(

@@ -71,9 +71,10 @@ def make_file_lock(path: Path) -> NamedMutex:
     return lock
 
 
-def make_secret_store(identity: Identity) -> SecretStore:
+def make_secret_store(identity: Identity, *, interactive: bool = False) -> SecretStore:
     """Credential Manager on Windows, Secret Service (KDE Wallet, GNOME Keyring) on
-    Linux, under the app's own targets (rule 4)."""
+    Linux, under the app's own targets (rule 4). `interactive`: this process has a
+    window, so a locked Linux keyring may ask the user to unlock it."""
     if sys.platform == "win32":
         from tallyport.secrets.wincred import WinCredStore
 
@@ -81,7 +82,7 @@ def make_secret_store(identity: Identity) -> SecretStore:
     if sys.platform.startswith("linux"):
         from tallyport.secrets.secretstore_linux import LinuxSecretStore
 
-        return LinuxSecretStore(identity)
+        return LinuxSecretStore(identity, interactive=interactive)
     raise NotImplementedError(f"no platform implementation for {sys.platform!r}")
 
 

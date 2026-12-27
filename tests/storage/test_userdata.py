@@ -80,6 +80,10 @@ def test_groups(store: UserDataStore) -> None:
         store.rename_group("Nope", "X")
     with pytest.raises(ValueError):
         store.rename_group("Household", "Personal")
+    with pytest.raises(ValueError):
+        store.remove_group("Household")  # its accounts would have no group
+    store.remove_group("Business")
+    assert one(store, "SELECT COUNT(*) FROM account_groups")[0] == 2
 
 
 def test_category_overrides(store: UserDataStore) -> None:

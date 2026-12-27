@@ -6,11 +6,18 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
-- **Linux:** the port's platform seams — a StatusNotifierItem tray with a dbusmenu context menu (Open Dashboard, Quit), the localhost dashboard, XDG data and config paths, Secret Service secrets, systemd user timers for sync — plus `tallyport autostart enable|disable` for the login entry and a Linux guide ([docs/linux.md](docs/linux.md)). wxPython is now a Windows-only pin, so the locked requirements install unchanged on both platforms.
-- **Linux additions:** `keys status|set` for the Plaid keys (prompts, never arguments), `notify SUMMARY` for desktop notifications, a red icon state plus a notification when the dashboard stops, and a Linux package lane building a wheel and sdist (the wheel installs and runs; verified end-to-end).
-- **Linux apps menu:** `tallyport menu-entry enable|disable` installs the apps-menu `.desktop` entry (XDG applications folder) that opens the Qt window, so an installed checkout appears in the apps menu.
-- **README:** rewritten to lead as the Linux port — checkout install, the Qt window, keys and the first bank, autostart, systemd syncs, XDG paths and what is not on Linux yet; the guide's clone command now names this repository.
-- **Linux GUI:** a Qt window (PySide6-Essentials, Linux-only) with the wx window's four tabs — General, Connections, Accounts, Settings — reading the same dashboard summary and acting only through the worker. The tray icon now carries all four Windows states (ok, syncing, warning, error) with state tooltips, and a tray click opens the window (the web dashboard stays as the fallback when Qt is missing). The first-run wizard and the in-app update check run on Linux, and the Settings tab registers the systemd timer through a worker wrapper script.
+- **Linux:** the port runs on Secret Service secrets (KDE Wallet, GNOME Keyring), XDG data and config folders and systemd user timers. `autostart enable|disable` adds the sign-in entry, `menu-entry enable|disable` the apps-menu entry, `keys status|set` keeps the Plaid keys (prompts, never arguments) and `notify SUMMARY` shows a desktop notification. wxPython is a Windows-only pin, PySide6-Essentials a Linux-only one, so the locked requirements install unchanged on both. A Linux package lane builds a wheel and an sdist.
+- **Linux window, rebuilt:** one app shows the tray icon and the window. General, Connections, Activity, Settings, Help and About are in a sidebar, light or dark with the desktop.
+  - **Connections:** add, re-login, change accounts, replace and remove a bank; rename banks and accounts in place; add, rename and remove groups; turn tracking off and delete an account's history.
+  - **Settings:** every setting of the Windows version, saved as you change it, with a search: sync times, pause, notifications, backups and restore, CSV export, AI access, and saving settings to a file.
+  - **Tray:** the full menu (sync, cancel, re-login, pause, the tabs, help, exit), the four status icons and notifications.
+  - Starting it a second time shows the window that is already open.
+- **Linux, removed:** the localhost web dashboard and the tray's own D-Bus code (Qt does that part now).
+- **Linux sync, fixed:** the scheduled sync ended with `No module named 'tallyport'` because the timer's script did not say where the program is; it does now, and the app mends an old timer when it starts. The next sync time was read wrong and never showed. A re-link or replace that waited for the browser held up every sync, with no way to stop it: the window and the tray now say so and offer **Stop waiting**.
+- **Linux start, fixed:** at sign-in the app waits for the keyring and for the desktop's tray instead of failing.
+- **AI set-up text on Linux, fixed:** the command it gives now says where the program is, so AI apps can start it.
+- **Help and About, fixed:** Help said the user guide was missing and About had no third-party notices, because both were looked for in the icons folder. Linux has its own guide, [docs/user-guide-linux.md](docs/user-guide-linux.md).
+- **Tests:** a rule meant for the wx window skipped every test in `tests/gui`; they run now, on Linux CI too. The check that keeps the app's words in one file covers the Linux window.
 - **Release workflow:** the release job reads the title and notes of the annotated tag through the API. `gh release create --notes-from-tag` refuses `--repo`, and the job has no checkout, so 0.9.1's publish step failed and the release was published by hand from that run's verified artifacts and attestations.
 
 ## [0.9.1] - 2026-12-17

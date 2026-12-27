@@ -128,8 +128,9 @@ def check_names(files: list[str]) -> list[str]:
 
 PENDING: dict[str, str] = {}
 
-UI_DIR = "src/tallyport/ui/"
-GLOSSARY = UI_DIR + "glossary.py"
+UI_DIRS = ("src/tallyport/ui/", "src/tallyport/gui/")
+GLOSSARY = UI_DIRS[0] + "glossary.py"
+STYLES = UI_DIRS[1] + "theme.py"  # style sheets and drawing code, no words
 GLOSSARY_OK = "glossary: ok"  # line comment for a string that is not user-visible
 LOG_NAMES = {"log", "logger", "logging", "_log", "LOG"}
 
@@ -146,13 +147,13 @@ def _ui_text_like(text: str) -> bool:
 
 def check_glossary(files: list[str]) -> list[str]:
     """User-visible text lives only in the glossary file (rule 22). Heuristic: in
-    src/tallyport/ui/, any non-docstring string literal that reads like words, outside
+    the window code (ui/ and gui/), any non-docstring string literal that reads like words, outside
     logging calls, is an error unless its line says `# glossary: ok`."""
     import ast
 
     errs = []
     for f in files:
-        if not (f.startswith(UI_DIR) and f.endswith(".py")) or f == GLOSSARY:
+        if not (f.startswith(UI_DIRS) and f.endswith(".py")) or f in (GLOSSARY, STYLES):
             continue
         source = (ROOT / f).read_text(encoding="utf-8")
         lines = source.splitlines()
@@ -164,6 +165,10 @@ def check_glossary(files: list[str]) -> list[str]:
                 v = body[0].value
                 if isinstance(v, ast.Constant) and isinstance(v.value, str):
                     skip.add(id(v))  # docstring
+            if isinstance(node, ast.Assign) and any(
+                isinstance(x, ast.Name) and x.id == "__all__" for x in node.targets
+            ):
+                skip.update(id(x) for x in ast.walk(node))
             if isinstance(node, ast.Call):
                 fn = node.func
                 base = fn.value if isinstance(fn, ast.Attribute) else None

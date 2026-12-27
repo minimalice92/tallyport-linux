@@ -11,7 +11,7 @@ from pathlib import Path
 from tallyport import branding
 from tallyport.ui import helpdoc
 from tallyport.ui.glossary import t, t_or
-from tallyport.ui.platform import assets_dir
+from tallyport.ui.platform import bundle_dir
 
 NOTICES_FILE = "THIRD-PARTY-NOTICES.txt"  # glossary: ok (file name)
 ABOUT_SECTION = "About"  # glossary: ok (user-guide heading)
@@ -56,6 +56,6 @@ def about_html(
 
 def notices_text(root: Path | None = None) -> str:
     try:
-        return ((root or assets_dir()) / NOTICES_FILE).read_text(encoding="utf-8")
+        return ((root or bundle_dir()) / NOTICES_FILE).read_text(encoding="utf-8")
     except OSError:
         return t("about.notices_missing")

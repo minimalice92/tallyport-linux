@@ -134,6 +134,15 @@ class UserDataStore:
             for key in keys:
                 self._marker("group", key, now)
 
+    def remove_group(self, name: str) -> None:
+        """Only an empty group: an account always belongs to one."""
+        with transaction(self.conn):
+            if self.conn.execute(
+                "SELECT 1 FROM account_keys WHERE account_group = ? LIMIT 1", (name,)
+            ).fetchone():
+                raise ValueError("the group has accounts")
+            self.conn.execute("DELETE FROM account_groups WHERE name = ?", (name,))
+
     # --- category overrides ---------------------------------------------------------------
     def add_category_override(
         self,

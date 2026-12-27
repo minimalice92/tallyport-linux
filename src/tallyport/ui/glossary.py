@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import string
+import sys
 from collections.abc import Mapping
 from typing import Final
 
@@ -35,9 +36,12 @@ TEXT: Final[Mapping[str, str]] = {
     "tray.tooltip.error": "{app} — Sync failed · data as of {when}",
     "tray.tooltip.paused": "{app} — Syncing paused · data as of {when}",
     "tray.tooltip.recovery": "{app} — Needs attention: open to fix",
+    "tray.tooltip.linking": "{app} — Waiting for you to finish in your browser",
     "menu.sync_now": "&Sync now",
     "menu.syncing": "Syncing… {percent}%",
     "menu.cancel_sync": "&Cancel sync",
+    "menu.linking": "Waiting for your browser…",
+    "menu.stop_link": "Stop &waiting",
     "menu.relogin": "Re-login to {bank}…",
     "menu.open": "&Open {app}",
     "menu.connections": "Co&nnections",
@@ -76,9 +80,11 @@ TEXT: Final[Mapping[str, str]] = {
     "general.failed": "The sync did not finish. See Activity for details.",
     "general.no_banks": "No bank connected yet. Add one on the Connections tab.",
     "general.headline_ok": "Everything is up to date.",
-    "general.headline_attention": "{count} bank connection(s) need your attention.",
+    "general.headline_attention": "{count} bank connections need your attention.",
+    "general.headline_attention_one": "{bank} needs your attention.",
     "general.headline_error": "The last sync had a problem. See Activity for details.",
     "general.headline_stale": "No successful sync in the last 24 hours.",
+    "general.headline_first": "Nothing has been synced yet.",
     "general.data_as_of": "Data as of {when}",
     "general.next_at": "Next sync: {when}",
     "general.next_unknown": "Next sync: not scheduled",
@@ -558,7 +564,9 @@ TEXT: Final[Mapping[str, str]] = {
     # --- Worker results (lane D's MessageKey) --------------------------------------------
     "worker.skipped_running": "A sync is already running. This one was skipped.",
     "worker.skipped_paused": "Syncing is paused. Resume it from the tray menu to sync.",
-    "worker.busy": "{app} is busy with a sync. Try again when it finishes.",
+    "worker.busy": "{app} is busy right now. Try again when it is done.",
+    "worker.busy_link": "{app} is waiting for you to finish connecting a bank in your browser. "
+    "Finish there, or stop waiting, then try again.",
     "worker.link_abandoned": "The bank was not connected. You can try again any time; "
     "nothing was used up.",
     "worker.link_failed": "The bank could not be connected. Try again later, or copy the "
@@ -664,56 +672,192 @@ TEXT: Final[Mapping[str, str]] = {
     "product.not_enabled": "{product}: not available on this plan",
     "product.not_ready": "{product}: still loading",
     # --- Linux window (the Qt port: window tabs, wizard pages, update check) -------------
-    "gui.window.title": "{app}",
-    "gui.tab.general": "General",
-    "gui.tab.connections": "Connections",
-    "gui.tab.accounts": "Accounts",
-    "gui.tab.settings": "Settings",
-    "gui.refresh": "Refresh",
     "gui.sync_now": "Sync now",
-    "gui.sync_running": "Syncing…",
-    "gui.health": "Health: {health}",
-    "gui.data_as_of": "Data as of {when}",
-    "gui.account_count": "{count} accounts",
-    "gui.no_data": "No bank connected yet.",
-    "gui.unreadable": "The data could not be read.",
-    "gui.link_bank": "Link a bank…",
-    "gui.relogin": "Re-login…",
-    "gui.remove": "Remove…",
-    "gui.remove_confirm": "Remove {bank} from {app}? Its data stays in the database.",
-    "gui.connections_empty": "No bank connections yet. Link one to get started.",
-    "gui.schedule_times": "Sync times (HH:MM, separated by commas):",
-    "gui.apply": "Apply",
-    "gui.schedule_applied": "Saved. The sync timer is set for {times}.",
-    "gui.schedule_bad": "Each time must be HH:MM, for example 06:00.",
-    "gui.schedule_failed": "The sync timer could not be set: {error}",
-    "gui.check_updates": "Check for updates",
-    "gui.checking_updates": "Checking for updates…",
-    "gui.no_update": "No newer version found.",
-    "gui.update_failed": "The update check failed.",
-    "gui.worker_start_failed": "The worker could not be started.",
-    "gui.worker_done": "{command} finished.",
-    "gui.wizard_keys_title": "Plaid keys",
-    "gui.wizard_keys_body": "Your Plaid API keys, stored in this PC's secret store.",
-    "gui.wizard_keys_env": "Environment:",
-    "gui.wizard_keys_client_id": "Client ID:",
-    "gui.wizard_keys_secret": "Secret:",
-    "gui.wizard_keys_saved": "Keys stored.",
-    "gui.wizard_passphrase_title": "Backup passphrase",
-    "gui.wizard_passphrase_body": "Backups are encrypted with this passphrase. Keep it "
-    "safe: without it, a backup cannot be restored.",
-    "gui.wizard_passphrase": "Passphrase:",
-    "gui.wizard_passphrase_again": "Type it again:",
-    "gui.wizard_passphrase_saved": "Passphrase stored.",
-    "gui.wizard_backup_folder": "Backup folder:",
-    "gui.wizard_choose": "Choose…",
-    "gui.wizard_schedule_body": "When {app} syncs, and it catches up after the PC was off "
-    "or asleep. You can change this later in Settings.",
-    "gui.wizard_add_bank": "Add my first bank",
-    "gui.save_failed": "That could not be saved. Check the fields and try again.",
-    "gui.wizard_passphrase_mismatch": "The two passphrases are not the same.",
-    "gui.wizard_passphrase_short": "The backup passphrase is too short.",
+    "gui.dismiss": "Dismiss",
+    "gui.saved": "Saved",
+    "gui.about": "About",
+    "gui.help": "Help",
+    "gui.old_running": "An older {app} is still running. Exit it from the tray menu first.\n",
+    "gui.wizard.back": "Back",
+    "gui.wizard.next": "Next",
+    "gui.wizard.done": "Finish",
+    # General
+    "gui.general.banks": "Your banks",
+    "gui.general.bank_as_of": "Data as of {when}",
+    "gui.general.bank_never": "Not synced yet",
+    "gui.general.syncing": "Syncing your banks",
+    "gui.general.relogin": "Re-login",
+    "gui.general.open_connections": "Open Connections",
+    "gui.general.check_updates": "Check for updates",
+    "gui.general.newest": "You have the newest version.",
+    "gui.general.checking": "Checking for updates…",
+    "gui.general.check_failed": "Could not check for updates. Try again later.",
+    # A bank link that waits for the browser, and other work
+    "gui.link.waiting_title": "Waiting for you in your browser",
+    "gui.link.waiting": "Finish connecting the bank there. Syncing and other changes wait until "
+    "you are done.",
+    "gui.link.stop": "Stop waiting",
+    "gui.link.stop_confirm": "Stop waiting for the browser? If you are signing in to a bank right "
+    "now, finish that first: a sign-in that completes after you stop can use up a bank "
+    "connection.",
+    "gui.link.starting": "The browser page is still opening. Try again in a moment.",
+    "gui.busy": "{app} is working on your banks. You can change them again when it is done.",
+    "gui.syncing": "A sync is running. You can change your banks again when it is done.",
+    # Connections
+    "gui.connections.add": "Add a bank",
+    "gui.connections.add_title": "Add a bank",
+    "gui.connections.used": "{used} of {limit} bank connections used",
+    "gui.connections.empty_title": "No bank connected yet",
+    "gui.connections.empty": "Connect your first bank to start keeping a private copy of its data "
+    "on this PC.",
+    "gui.connections.name_hint": "Click to rename",
+    "gui.connections.col_track": "Track",
+    "gui.connections.col_name": "Name",
+    "gui.connections.col_account": "Account at the bank",
+    "gui.connections.col_group": "Group",
+    "gui.connections.relogin": "Re-login",
+    "gui.connections.accounts": "Add or remove accounts",
+    "gui.connections.replace": "Replace",
+    "gui.connections.replace.help": "Link the same bank again and keep its history. Uses one more "
+    "bank connection.",
+    "gui.connections.replace_title": "Replace {bank}",
+    "gui.connections.remove": "Remove bank",
+    "gui.connections.remove_title": "Remove {bank}?",
+    "gui.connections.remove_confirm": "Plaid stops sharing this bank's data with {app}. Linking "
+    "it again later uses another bank connection: removing one does not give it back.",
+    "gui.connections.keep_data": "Keep the data already synced",
+    "gui.connections.keep_data.help": "Turn this off to delete this bank's accounts and "
+    "transactions from {app} too.",
+    "gui.connections.removing": "Removing {bank}…",
+    "gui.connections.removed": "{bank} was removed.",
+    "gui.connections.purge": "Delete history",
+    "gui.connections.purge_title": "Delete this account's history?",
+    "gui.connections.no_accounts": "No accounts yet. They appear after the first sync.",
+    "gui.connections.track.help": "Untracked accounts stay in the list but are never synced.",
+    "gui.connections.new_group": "New group…",
+    "gui.connections.new_group_prompt": "Name for the new group:",
+    "gui.connections.edit_failed": "That could not be saved. Try another name.",
+    "gui.connections.duplicate_group": "There is already a group called {group}.",
+    "gui.groups.title": "Groups",
+    "gui.groups.help": "Groups sort your accounts, for example Personal, Business or Shared. Click "
+    "a name to change it; every account in the group follows.",
+    "gui.groups.add": "Add a group",
+    "gui.groups.count_one": "1 account",
+    "gui.groups.count": "{count} accounts",
+    "gui.groups.count_removed": "{count} from removed banks",
+    "gui.groups.remove": "Remove",
+    "gui.groups.remove.help": "Only a group without accounts can be removed.",
+    # Settings
+    "gui.settings.search": "Search settings",
+    "gui.settings.no_match": "No setting matches.",
+    "gui.settings.add_time": "Add a time",
+    "gui.settings.remove_time": "Remove {time}",
+    "gui.settings.last_time": "Keep at least one sync time. To stop syncing for a while, choose "
+    "Pause syncing in the tray menu.",
+    "gui.settings.timer_off": "Automatic syncing is not set up on this PC.",
+    "gui.settings.timer_on": "Next automatic sync: {when}",
+    "gui.settings.timer_ready": "Automatic syncing is on.",
+    "gui.settings.timer_set_up": "Set up",
+    "gui.settings.timer_failed": "Automatic syncing could not be set up. Copy the details and "
+    "report it if it keeps happening.",
+    "gui.settings.pause": "Pause syncing",
+    "gui.settings.pause.help": "Automatic syncs wait until you resume. Sync now still works.",
+    "gui.settings.pause.none": "Not paused",
+    "gui.settings.pause.hour": "For 1 hour",
+    "gui.settings.pause.tomorrow": "Until tomorrow",
+    "gui.settings.pause.forever": "Until I resume",
+    "gui.settings.pause.until": "Paused until {when}",
+    "gui.settings.choose": "Choose…",
+    "gui.settings.not_set": "Not set",
+    "gui.settings.documents": "Your Documents folder",
+    "gui.settings.backup_now": "Back up now",
+    "gui.settings.backing_up": "Backing up…",
+    "gui.settings.restore_backup": "Restore a backup…",
+    "gui.settings.passphrase": "Backup passphrase",
+    "gui.settings.passphrase.help": "You need it to open a backup on another PC.",
+    "gui.settings.passphrase_set": "Change…",
+    "gui.settings.passphrase_new": "Choose…",
+    "gui.settings.export": "Export to CSV…",
+    "gui.settings.hidden_none": "AI apps can see every group.",
+    "gui.settings.ai_details": "Connection details…",
+    "gui.settings.ai_setup": "Set up an AI app…",
+    "gui.settings.ai_running": "Running at {url}",
+    "gui.settings.ai_stopped": "Not running",
+    "gui.settings.ai_status": "Status",
+    "gui.settings.keys": "Plaid keys",
+    "gui.settings.keys.help": "The client ID and secret {app} uses to reach Plaid, kept in your "
+    "system keyring.",
+    "gui.settings.keys_change": "Change…",
+    "gui.settings.db_key": "Database key",
+    "gui.settings.db_key.help": "The key that encrypts your data on this PC. Changing it takes a "
+    "moment.",
+    "gui.settings.db_key_change": "Change key…",
+    "gui.settings.data_folder": "Data folder",
+    "gui.settings.data_folder.help": "Where the encrypted database and the logs are.",
+    "gui.settings.open": "Open",
+    "gui.settings.import": "Import from plaid-sync",
+    "gui.settings.import.help": "Bring over bank connections from the older command-line tool, "
+    "once.",
+    "gui.settings.import_start": "Import…",
+    "gui.settings.file": "Settings file",
+    "gui.settings.file.help": "Save these settings to a file, or load them from one. It never "
+    "holds keys or passwords.",
+    "gui.settings.file_failed": "The file could not be saved there. Choose another folder.",
+    "gui.settings.export_file": "Save…",
+    "gui.settings.import_file": "Load…",
+    "gui.settings.defaults": "Restore defaults",
+    "gui.settings.defaults_confirm": "Set everything under {group} back to its default?",
+    "gui.settings.close_to_tray_off": "Closing the window ends {app}. Scheduled syncs still run.",
 }
+
+# Where the Linux app says something else than the Windows one: another place for the
+# keys, another scheduler, and "Settings" for "Options". Same keys, same arguments.
+LINUX: Final[Mapping[str, str]] = {
+    "tab.options": "Settings",
+    "menu.options": "Se&ttings",
+    "connections.disconnect": "&Remove bank…",
+    "connections.disconnect_confirm": "Remove {bank}? Plaid stops sharing its data with {app}. "
+    "This does not give back a bank connection.",
+    "assign.none_included": "Track at least one account, or remove the bank instead.",
+    "options.schedule_failed": "The new sync times could not be saved in this PC's timer "
+    "(systemd). Copy the details and report it if it keeps failing.",
+    "options.startup_failed": "Starting at sign-in could not be changed. Try again later.",
+    "setting.schedule.times.help": "A time that passes while the PC is off runs as soon as it is "
+    "on again.",
+    "setting.schedule.at_logon.help": "Brings data up to date each time you sign in to this PC.",
+    "setting.startup.with_windows": "Start when I sign &in",
+    "setting.ai.hidden_groups.help": "Accounts in the groups you tick are left out of every "
+    "answer.",
+    "backup.restore.client_id_mismatch": "The Plaid keys on this PC are not the ones this backup "
+    "was made with, so its bank connections won't work. Enter the Plaid keys you used before, "
+    "in Settings or the recovery screen.",
+    "keys.intro": "Enter the client ID and secret from the Keys page of your Plaid Dashboard. "
+    "They are kept only in your system keyring (KDE Wallet or GNOME Keyring).",
+    "keys.save_failed": "The keys could not be saved in your system keyring. Unlock it and try "
+    "again.",
+    "passphrase.save_failed": "The passphrase could not be saved in your system keyring. Unlock "
+    "it and try again.",
+    "ai.http_off": "Turn on AI access and the local web connection first.",
+    "ai.other_devices_warning": "Let other computers on your network connect? They still need the "
+    "token, but anyone on the network who gets it can read your financial data. Your firewall "
+    "may also need to let them through.",
+    "ai.client.claude_desktop.steps": "In Claude Desktop open Settings, Developer, Edit Config, "
+    "and add the copied entry under mcpServers. Then quit Claude Desktop and start it again.",
+    "recovery.body": "The keys {app} keeps in your system keyring are missing, locked or don't "
+    "match your data. If the keyring is locked, unlock it and choose Try again. If it was "
+    "reset, restore from a backup with its passphrase: your data and every bank connection "
+    "come back and nothing needs linking again. If only the Plaid keys are missing, enter them "
+    "again.",
+    "wizard.schedule.body": "{app} syncs at these times, and catches up after the PC was off or "
+    "asleep. You can change them later in Settings.",
+    "update.download": "Open the &release page",
+    "worker.task_failed": "Scheduled syncing could not be changed in this PC's timer (systemd). "
+    "Copy the details and report it if it keeps failing.",
+    "worker.secrets_unavailable": "{app} can't read its keys. Unlock your system keyring, or open "
+    "{app} to restore from a backup or enter your Plaid keys again.",
+}
+
+_ACTIVE: Final[Mapping[str, str]] = {**TEXT, **LINUX} if sys.platform.startswith("linux") else TEXT
 
 _FORMATTER = string.Formatter()
 
@@ -724,7 +868,7 @@ def has(key: str) -> bool:
 
 def placeholders(key: str) -> set[str]:
     """Names a key's text expects (besides `app`)."""
-    return {f for _, f, _, _ in _FORMATTER.parse(TEXT[key]) if f} - {"app"}
+    return {f for _, f, _, _ in _FORMATTER.parse(_ACTIVE[key]) if f} - {"app"}
 
 
 class _Args(dict[str, object]):
@@ -735,7 +879,7 @@ class _Args(dict[str, object]):
 def t(key: str, /, **args: object) -> str:
     """The text for `key` with its arguments filled in. An unknown key is a bug: it is
     logged and the key itself is shown rather than crashing the tray."""
-    text = TEXT.get(key)
+    text = _ACTIVE.get(key)
     if text is None:
         log.error("missing glossary key %s", key)
         return key

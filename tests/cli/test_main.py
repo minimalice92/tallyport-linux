@@ -480,9 +480,9 @@ def test_notify_sends_one_freedesktop_call(tmp_path: Path, monkeypatch: pytest.M
             calls.append((dest, path, interface, member, signature, body))
             return (7,)
 
-    from tallyport.platform import sni
+    from tallyport.platform import bus
 
-    monkeypatch.setattr(sni, "JeepneyBus", Bus)
+    monkeypatch.setattr(bus, "JeepneyBus", Bus)
     out, err = io.StringIO(), io.StringIO()
     code = cli.main(
         ["notify", "hello", "--body", "world"],
@@ -525,40 +525,87 @@ def test_gui_command_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
 
 
-def test_compute_tray_state_follows_the_wx_tray_order() -> None:
-    """Syncing wins, then error, then warning, else ok; a child that was up and
-    is gone is error; starting up is ok."""
+def _fake_app(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
+    """Replace tallyport.gui.run and wiring.setup_logging; record every call, in order.
 
-    def state(**overrides: Any) -> str:
-        base: dict[str, Any] = {
-            "child_up": True,
-            "child_running": True,
-            "was_up": True,
-            "summary": None,
-            "sync_held": False,
-        }
-        return cli.compute_tray_state(**{**base, **overrides})
+    The app itself needs a display; the command's job is only what it hands over.
+    """
+    calls: list[tuple] = []
+    import tallyport.gui
+    from tallyport.ui import wiring
 
-    warning = {
-        "overall_health": "ok",
-        "connections": [{"health": "ok", "needs_action": True}],
-    }
-    error = {"overall_health": "error", "connections": []}
-    healthy = {"overall_health": "ok", "connections": [{"health": "ok"}]}
-    assert state(sync_held=True, summary=warning) == "syncing"
-    assert state(summary=error) == "error"
-    assert state(summary=warning) == "warning"
-    assert state(summary=healthy) == "ok"
-    assert state(summary=None) == "ok"  # the poll could not read: keep what we know
-    assert state(child_up=False, child_running=False, was_up=True) == "error"
-    assert state(child_up=False, child_running=True, was_up=True) == "ok"  # restarting
-    assert state(child_up=False, child_running=False, was_up=False) == "ok"  # starting
+    def fake_run(ident: Any, *, tab: str | None, err: Any) -> int:
+        calls.append(("run", ident, tab, err))
+        return 0
+
+    monkeypatch.setattr(tallyport.gui, "run", fake_run)
+    monkeypatch.setattr(wiring, "setup_logging", lambda: calls.append(("log",)))
+    return calls
 
 
-def test_tray_tooltip_names_the_state_and_the_url() -> None:
-    assert cli.tray_tooltip("ok", 8765) == "Dashboard: http://127.0.0.1:8765/"
-    assert cli.tray_tooltip("syncing", 8765) == "Syncing\u2026 Dashboard: http://127.0.0.1:8765/"
-    assert cli.tray_tooltip("warning", 8765) == "Needs attention. Dashboard: http://127.0.0.1:8765/"
-    assert cli.tray_tooltip("error", 8765) == "Sync error. Dashboard: http://127.0.0.1:8765/"
-    assert cli.tray_tooltip("error", None) == "dashboard stopped unexpectedly"
-    assert cli.tray_tooltip("ok", None) == "starting\u2026"
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
+def test_tray_runs_the_app_without_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _fake_app(monkeypatch)
+    err = io.StringIO()
+    code = cli.main(["tray"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == 0 and err.getvalue() == ""
+    assert [c[0] for c in calls] == ["log", "run"]  # logging set up before the app
+    assert calls[1][2] is None  # no tab: the tray, no window
+    assert calls[1][3] == err.write  # the app's errors go to the caller's stderr
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
+def test_tray_quit_sets_the_signal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`tray --quit` writes the quit signal file and never starts the app."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    calls = _fake_app(monkeypatch)
+    from tallyport.platform.linux import state_dir
+
+    err = io.StringIO()
+    code = cli.main(["tray", "--quit"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == 0 and calls == []
+    signal = state_dir(identity()) / "quit.signal"
+    assert signal.is_file() and signal.read_text(encoding="utf-8") == "quit\n"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
+def test_tray_rejects_anything_but_quit(tmp_path: Path) -> None:
+    err = io.StringIO()
+    code = cli.main(
+        ["tray", "--quit", "extra"], store=store(), local_appdata=str(tmp_path), err=err
+    )
+    assert code == cli.EXIT_USAGE and "no arguments" in err.getvalue()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
+def test_gui_runs_with_the_general_tab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _fake_app(monkeypatch)
+    err = io.StringIO()
+    code = cli.main(["gui"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == 0
+    assert [c[0] for c in calls] == ["log", "run"]  # logging set up before the app
+    assert calls[1][2] == "general"
+    assert calls[1][3] == err.write
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
+def test_gui_tab_opens_the_named_tab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _fake_app(monkeypatch)
+    code = cli.main(
+        ["gui", "--tab", "connections"],
+        store=store(),
+        local_appdata=str(tmp_path),
+        err=io.StringIO(),
+    )
+    assert code == 0 and calls[1][2] == "connections"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
+def test_gui_bad_tab_lists_them(tmp_path: Path) -> None:
+    from tallyport.gui import TABS
+
+    err = io.StringIO()
+    code = cli.main(["gui", "--tab", "nope"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE
+    assert all(tab in err.getvalue() for tab in TABS)

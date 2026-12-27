@@ -5,6 +5,7 @@ registration, with a fake scheduler (no systemd, no display needed)."""
 from __future__ import annotations
 
 import datetime as dt
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -63,6 +64,66 @@ def test_wrapper_text_is_the_scheduled_sync(
     assert text.startswith("#!/bin/sh\n")
     package = schedule.__name__.split(".")[0]
     assert f"exec /usr/bin/python3 -m {package}.worker sync --trigger schedule" in text
+    quoted = schedule.wrapper_text("/opt/my py/python3", Path("/home/a b/src"))
+    assert "PYTHONPATH='/home/a b/src' exec '/opt/my py/python3' -m" in quoted
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a shell script")
+def test_the_wrapper_runs_without_the_launchers_environment(tmp_path: Path) -> None:
+    """systemd starts it with a bare environment; it once ended in ModuleNotFoundError.
+
+    The probe imports the worker through the wrapper's own PYTHONPATH (the
+    regression was the module not being found); the worker has no --help to ask.
+    """
+    package = schedule.__name__.split(".")[0]
+    command = f"-m {package}.worker sync --trigger schedule"
+    text = schedule.wrapper_text(sys.executable)
+    assert command in text
+    text = text.replace(command, f"-c \"import {package}.worker.main; print('imported')\"")
+    script = tmp_path / "w.sh"
+    script.write_text(text, encoding="utf-8")
+    out = subprocess.run(
+        ["/bin/sh", str(script)],
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        cwd="/",
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    assert "imported" in out.stdout
+
+
+class RegisteredScheduler(FakeScheduler):
+    def __init__(self, current: bool, registered: bool = True) -> None:
+        super().__init__()
+        self.current, self.registered = current, registered
+
+    def is_registered(self) -> bool:
+        return self.registered
+
+    def is_current(self, sched: Any, worker_path: str) -> bool:
+        return self.current
+
+
+def test_repair_mends_an_old_wrapper_and_timer_but_never_adds_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    path = schedule.wrapper_path(identity())
+    path.parent.mkdir(parents=True)
+    path.write_text("#!/bin/sh\nexec python -m old.worker\n", encoding="utf-8")
+    old = RegisteredScheduler(current=False)
+    assert schedule.repair(identity(), DictSettings(), scheduler=old)
+    assert path.read_text(encoding="utf-8") == schedule.wrapper_text(sys.executable)
+    assert len(old.calls) == 1
+    good = RegisteredScheduler(current=True)
+    assert not schedule.repair(identity(), DictSettings(), scheduler=good)
+    assert good.calls == []
+    absent = RegisteredScheduler(current=False, registered=False)
+    assert not schedule.repair(identity(), DictSettings(), scheduler=absent)
+    assert absent.calls == []
 
 
 def test_write_wrapper_is_executable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

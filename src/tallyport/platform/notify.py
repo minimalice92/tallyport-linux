@@ -2,10 +2,10 @@
 """Desktop notifications: the freedesktop Notifications interface over the bus.
 
 One `Notify` call to org.freedesktop.Notifications — the interface KDE and GNOME
-both implement — through the tray's bus seam. Nothing here owns a connection:
-the caller opens and closes the bus, the way the tray does. Failures are the
-caller's to report: no session bus or no notification server simply raises, and
-the tray turns that into a log line, never a crash.
+both implement — through the session-bus seam. Nothing here owns a connection:
+the caller opens and closes the bus. Failures are the caller's to report: no
+session bus or no notification server simply raises, and the caller turns that
+into a log line, never a crash.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Final
 
 from tallyport.branding import Identity
-from tallyport.platform.sni import TrayBus
+from tallyport.platform.bus import Bus
 
 NOTIFICATIONS_SERVICE: Final = "org.freedesktop.Notifications"
 NOTIFICATIONS_PATH: Final = "/org/freedesktop/Notifications"
@@ -22,7 +22,7 @@ NOTIFY_SIGNATURE: Final = "susssasa{sv}i"
 
 
 def notify(
-    bus: TrayBus,
+    bus: Bus,
     *,
     ident: Identity,
     summary: str,

@@ -35,6 +35,8 @@ class Action(StrEnum):
     SYNC_NOW = "sync_now"
     SYNCING = "syncing"  # the disabled "Syncing… 42%" line
     CANCEL = "cancel"
+    LINKING = "linking"  # the disabled "Waiting for your browser" line
+    STOP_LINK = "stop_link"
     RELOGIN = "relogin"  # + ":" + item_id
     OPEN = "open"
     TAB = "tab"  # + ":" + tab name
@@ -68,6 +70,8 @@ class TrayInput:
     last_run: RunRow | None
     now: dt.datetime
     recovery: bool = False  # keys unreadable: the recovery screen is needed (F31)
+    linking: bool = False  # a bank link waits for the user in their browser
+    busy: bool = False  # another worker command (remove, key change) is running
 
 
 @dataclass(frozen=True)
@@ -115,6 +119,8 @@ def tooltip(s: TrayInput, icon: IconState) -> str:
             text = t("tray.tooltip.syncing_plain", percent=pct)
     elif s.recovery:
         text = t("tray.tooltip.recovery")
+    elif s.linking:
+        text = t("tray.tooltip.linking")
     elif icon is IconState.ERROR:
         text = t("tray.tooltip.error", when=as_of)
     elif icon is IconState.WARNING:
@@ -136,12 +142,16 @@ def tooltip(s: TrayInput, icon: IconState) -> str:
 
 
 def menu(s: TrayInput) -> tuple[MenuEntry, ...]:
-    items: list[MenuEntry] = [MenuEntry(Action.SYNC_NOW, t("menu.sync_now"), not s.syncing)]
+    can_sync = not (s.syncing or s.linking or s.busy)
+    items: list[MenuEntry] = [MenuEntry(Action.SYNC_NOW, t("menu.sync_now"), can_sync)]
     if s.syncing:
         pct = formatting.percent(s.progress.percent) if s.progress else 0
         items.append(MenuEntry(Action.SYNCING, t("menu.syncing", percent=pct), False))
         cancelled = bool(s.progress and s.progress.cancel_requested)
         items.append(MenuEntry(Action.CANCEL, t("menu.cancel_sync"), not cancelled))
+    elif s.linking:
+        items.append(MenuEntry(Action.LINKING, t("menu.linking"), False))
+        items.append(MenuEntry(Action.STOP_LINK, t("menu.stop_link")))
     relogins = [
         MenuEntry(f"{Action.RELOGIN}:{b.connection_id}", t("menu.relogin", bank=b.name))
         for b in s.status.active_banks

@@ -40,7 +40,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         return
     skip = pytest.mark.skip(reason=f"opt-in: set {GUI_ENV}=1 on a Windows desktop")
     for item in items:
-        if "gui" in item.keywords:
+        # The marker itself: `keywords` holds folder names too, so it caught all of tests/gui.
+        if item.get_closest_marker("gui") is not None:
             item.add_marker(skip)
 
 
@@ -105,6 +106,9 @@ class MemoryUserData:
 
     def rename_group(self, old: str, new: str) -> None:
         self.calls.append(("rename_group", (old, new), {}))
+
+    def remove_group(self, name: str) -> None:
+        self.calls.append(("remove_group", (name,), {}))
 
 
 class FakeProcess:

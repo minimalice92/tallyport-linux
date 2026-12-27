@@ -34,7 +34,7 @@ from tallyport.config.settings_store import DbSettingsStore
 from tallyport.contracts.platform import SecretStore
 from tallyport.contracts.provider import PLAID_API_VERSION, Environment, Limits
 from tallyport.export.csv_export import CsvExporter
-from tallyport.platform import make_scheduler, make_sync_mutex
+from tallyport.platform import make_scheduler, make_secret_store, make_sync_mutex
 from tallyport.providers import direct
 from tallyport.reader import SqlReader, open_reader
 from tallyport.secrets import keys as secret_keys
@@ -45,7 +45,7 @@ from tallyport.ui.csvexport import Exporter
 from tallyport.ui.data import TrayData
 from tallyport.ui.options import sync_startup_setting
 from tallyport.ui.platform import RunKeyStartup
-from tallyport.ui.services import CsvExport, RecoveryKit, Services
+from tallyport.ui.services import CsvExport, RecoveryKit, Services, StartupEntry
 from tallyport.ui.workerclient import WorkerClient
 from tallyport.worker import wiring as worker_wiring
 
@@ -107,7 +107,7 @@ def versions() -> dict[str, str]:
     out = {
         "app": tallyport.__version__,
         "python": platform.python_version(),
-        "windows": platform.platform(),
+        "windows" if sys.platform == "win32" else "system": platform.platform(),
         "plaid_api": PLAID_API_VERSION,
     }
     try:
@@ -120,7 +120,8 @@ def versions() -> dict[str, str]:
 
 
 def secret_store(identity: Identity) -> SecretStore:
-    return worker_wiring.secret_store(identity)
+    """This process has a window, so a locked Linux keyring may ask to be unlocked."""
+    return make_secret_store(identity, interactive=True)
 
 
 class TrayConnection:
@@ -198,13 +199,22 @@ def open_tray_database(
 
 
 def build_services(
-    identity: Identity, local_appdata: str | None = None
+    identity: Identity,
+    local_appdata: str | None = None,
+    *,
+    startup: StartupEntry | None = None,
+    worker_path: str | None = None,
 ) -> Services:  # pragma: no cover (real Credential Manager and database)
+    """`startup` and `worker_path` are the Linux app's own (a desktop autostart entry
+    and the timer's wrapper script); Windows uses the Run key and the packed worker."""
     store = secret_store(identity)
     conn = open_tray_database(store, identity, local_appdata)
     backup = backup_service(store, identity, local_appdata)
     worker = WorkerClient(identity, work_dir=identity.data_dir(local_appdata) / "run")
-    startup = RunKeyStartup(identity) if getattr(sys, "frozen", False) else None
+    if startup is None and getattr(sys, "frozen", False):
+        startup = RunKeyStartup(identity)
+    if worker_path is None:
+        worker_path = worker.command[0] if len(worker.command) == 1 else ""
     settings = DbSettingsStore(conn)
     sync_startup_setting(settings, startup)
     return Services(
@@ -225,7 +235,8 @@ def build_services(
         scrubber=scrubber.default_scrubber(),
         startup=startup,
         csv=csv_export(store, identity, local_appdata),
-        worker_path=worker.command[0] if len(worker.command) == 1 else "",
+        worker_path=worker_path,
+        activity_path=identity.activity_path(local_appdata),
         versions=versions(),
         close=conn.close,
         suspend_database=conn.suspend,

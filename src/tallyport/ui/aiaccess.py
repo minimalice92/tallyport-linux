@@ -58,7 +58,13 @@ def cli_command(identity: Identity, *, frozen: bool | None = None) -> tuple[str,
     is_frozen = getattr(sys, "frozen", False) if frozen is None else frozen
     if is_frozen:
         return str(Path(sys.executable).with_name(identity.exe_cli)), ["mcp"]
-    return sys.executable, ["-m", CLI_MODULE, "mcp"]
+    run = ["-m", CLI_MODULE, "mcp"]
+    if sys.platform == "linux":
+        # The AI app starts it without this app's environment, so it has to be told
+        # where the package is, as the timer and the autostart entry are.
+        source = Path(__file__).resolve().parents[2]
+        return "/usr/bin/env", [f"PYTHONPATH={source}", sys.executable, *run]
+    return sys.executable, run
 
 
 def mcp_servers_json(identity: Identity, command: str, args: list[str]) -> str:

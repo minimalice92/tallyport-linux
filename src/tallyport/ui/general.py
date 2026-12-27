@@ -53,9 +53,13 @@ def headline(status: StatusSnapshot, now: dt.datetime) -> str:
     attention = [b for b in banks if b.health != "ok"]
     if status.overall.health == "error":
         return t("general.headline_error")
+    if len(attention) == 1:
+        return t("general.headline_attention_one", bank=attention[0].name)
     if attention:
         return t("general.headline_attention", count=len(attention))
     as_of = status.overall.data_as_of
+    if all(b.data_as_of is None for b in banks):
+        return t("general.headline_first")
     if as_of is None or now - as_of > STALE_AFTER:
         return t("general.headline_stale")
     return t("general.headline_ok")
@@ -113,7 +117,11 @@ def general_model(
     used, warn = connections_text(status.overall.connections_used, limits)
     return GeneralModel(
         headline=headline(status, now),
-        data_as_of=t("general.data_as_of", when=formatting.when(status.overall.data_as_of, now)),
+        data_as_of=(
+            t("general.data_as_of", when=formatting.when(status.overall.data_as_of, now))
+            if status.overall.data_as_of is not None
+            else ""
+        ),
         next_sync=next_sync_text(next_run, paused, now),
         last_result=last_result_text(last_run, now),
         banks=lines,

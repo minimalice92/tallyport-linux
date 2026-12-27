@@ -8,10 +8,10 @@ Start in the app: open **Activity**, select the line, and follow its "What to do
 ## Linux
 
 - **No tray icon.** The Linux tray is a StatusNotifierItem: the desktop must show them (GNOME needs the AppIndicator extension; KDE and Xfce show them by default). Start it from a terminal to see errors: `PYTHONPATH=src .venv/bin/python -m tallyport.cli tray`.
-- **Clicking the icon opens nothing.** The tray opens your default browser; if that fails, open the URL the tooltip shows (the dashboard listens on 127.0.0.1, port 47815 by default).
+- **Clicking the icon opens nothing.** The tray opens the app window; if that fails, run `PYTHONPATH=src .venv/bin/python -m tallyport.cli gui`.
 - **Keys can't be read.** The database key lives in the Secret Service (GNOME Keyring, KeePassXC). If the keyring is locked or the item is gone, unlock it and restart the tray; see [Security](security.md).
 - **Autostart doesn't run the tray.** Check `~/.config/autostart/tallyport.desktop` exists and its Exec line points at a checkout that still exists; re-run `autostart enable` after moving the checkout.
-- **Syncs don't run.** They are systemd user timers: `systemctl --user list-timers 'tallyport*'` shows the next run and `systemctl --user status tallyport-sync.timer` the errors; re-register with the worker's `register-task`.
+- **Syncs don't run.** They are systemd user timers: `systemctl --user list-timers 'tallyport*'` shows the next run and `systemctl --user status tallyport-sync.timer` the errors; if the timer is missing, choose **Set up** in **Settings → Schedule**.
 - **`notify` fails, or nothing appears.** A desktop notification server must be running (GNOME and KDE ship one); the command says when the session bus or the server is missing.
 
 ## The tray icon is amber or red

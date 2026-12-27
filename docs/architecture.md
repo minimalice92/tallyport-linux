@@ -31,11 +31,11 @@ The same seams, implemented for Linux behind `contracts/platform.py`:
 | Secrets | Windows Credential Manager (`secrets/wincred.py`) | Secret Service via secretstorage (`secrets/secretstore_linux.py`); same target names |
 | Schedule | Task Scheduler (`platform/task_xml.py`) | systemd user service + timer (`platform/linux.py`, `SystemdScheduler`) |
 | Locks | Named mutexes | `flock` files (`platform/linux.py`, `FileLock`) |
-| Tray | wxPython window (`ui/`) | StatusNotifierItem + dbusmenu (`platform/sni.py`) |
+| Tray | wxPython window (`ui/`) | StatusNotifierItem icon and Qt window in one process (`gui/tray.py`, `gui/window.py`) |
 | Startup | Installer checkbox and Startup folder | XDG autostart `.desktop` (`platform/autostart.py`) |
 | Paths | `%LOCALAPPDATA%` | XDG data and config folders (`branding.Identity.data_dir`) |
 
-The Linux tray (`cli/main.py`, `tray`) runs the MCP HTTP child and serves the read-only dashboard (`mcp/dashboard.py`) on 127.0.0.1; clicking the icon opens it, Quit ends both. wxPython stays Windows-only (the lock pins it `sys_platform == "win32"`). The user-facing guide is [Linux](linux.md).
+The Linux app (`gui/`) is one process: the tray icon and the Qt window share it, and every bank action starts the worker. `tray` starts it in the tray, `gui` opens the window or shows the window of the running one, and `tray --quit` ends it. wxPython stays Windows-only (the lock pins it `sys_platform == "win32"`). The user-facing guides are [Linux](linux.md) and the [Linux user guide](user-guide-linux.md).
 
 ## Data layers
 

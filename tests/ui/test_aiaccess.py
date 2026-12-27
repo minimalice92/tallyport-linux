@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -34,8 +36,13 @@ def test_wanted() -> None:
 def test_snippets() -> None:
     cmd, args = ai.cli_command(IDENT, frozen=True)
     assert cmd.endswith("uitest-cli.exe") and args == ["mcp"]
-    _src_cmd, src_args = ai.cli_command(IDENT, frozen=False)
+    src_cmd, src_args = ai.cli_command(IDENT, frozen=False)
     assert src_args[-2:] == [ai.CLI_MODULE, "mcp"]
+    if sys.platform == "linux":  # the AI app doesn't know where the package is
+        assert src_cmd == "/usr/bin/env"
+        folder = Path(src_args[0].removeprefix("PYTHONPATH="))
+        assert (folder / ai.CLI_MODULE.split(".")[0]).is_dir()
+        assert src_args[1] == sys.executable
     desktop = json.loads(ai.snippet(ai.Client.CLAUDE_DESKTOP, IDENT, None, "", frozen=True))
     assert desktop["mcpServers"]["uitest"] == {"command": cmd, "args": ["mcp"]}
     assert ai.snippet(ai.Client.LM_STUDIO, IDENT, None, "", frozen=True) == json.dumps(
