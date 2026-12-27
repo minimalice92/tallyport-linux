@@ -6,8 +6,8 @@
 Tallyport has a built-in, read-only server that AI apps can use to answer questions
 about your money from your synced data: "how much did we spend on groceries last
 month?", "when is the card due?", "what subscriptions went up?". It works with MCP
-(the Model Context Protocol), so Claude Desktop, Claude Code, LM Studio, Open WebUI
-and other MCP apps can connect to it. It's on by default and needs nothing else
+(the Model Context Protocol), so Claude Desktop, Claude Code, LM Studio, Pi, Open
+WebUI and other MCP apps can connect to it. It's on by default and needs nothing else
 installed.
 
 ## What it shares, and what it doesn't
@@ -80,6 +80,17 @@ Then `/mcp` inside Claude Code shows it as connected.
 LM Studio uses the same `mcpServers` format. Open Program → Install → Edit
 `mcp.json` and add the same `tallyport` entry as for Claude Desktop. Pick a model
 that supports tool use.
+
+### Pi
+
+Pi (pi.dev) is a terminal AI agent that can run local models. Run once in a terminal:
+
+```
+pi mcp add tallyport --exposure direct --description "Read-only bank data: accounts, balances, transactions and spending." -- "<install folder>\tallyport-cli.exe" mcp
+```
+
+Then `pi mcp list` shows it as connected, and new chats can use the tools. A local
+model keeps the data on your PC.
 
 ### Open WebUI
 

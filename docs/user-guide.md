@@ -100,7 +100,7 @@ Your data is in an encrypted database on this PC, in a set of documented, read-o
 
 AI access is on by default, so apps that work with MCP can read your data and answer questions such as "How much did I spend on groceries last month?" or "Which subscriptions went up in price this year?". It is read-only.
 
-- Open **Options → AI access** and choose your app (Claude Desktop, Claude Code, LM Studio or Open WebUI). Tallyport sets it up, or copies the setting for you to paste.
+- Open **Options → AI access** and choose your app (Claude Desktop, Claude Code, LM Studio, Pi or Open WebUI). Tallyport sets it up, or copies the setting for you to paste.
 - Untick any group, such as Family, that the AI shouldn't see.
 - Use Tallyport in a chat without web browsing tools, so bank text can't steer the AI toward the internet.
 

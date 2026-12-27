@@ -13,6 +13,7 @@ import pytest
 from tallyport.branding import Identity
 from tallyport.testing.fakes import MemorySecretStore
 from tallyport.ui import aiaccess as ai
+from tallyport.ui.glossary import t
 
 from .conftest import MemorySettings
 
@@ -52,6 +53,15 @@ def test_snippets() -> None:
     assert code == r'claude mcp add uitest --scope user -- "C:\Program Files\x\uitest-cli.exe" mcp'
     web = ai.snippet(ai.Client.OPEN_WEBUI, IDENT, "http://127.0.0.1:1/mcp", "tok")
     assert "http://127.0.0.1:1/mcp" in web and "Bearer tok" in web
+
+
+def test_pi_command() -> None:
+    desc = t("ai.client.pi.description")
+    path = r"C:\Program Files\x\uitest-cli.exe"
+    pi = ai.pi_command(IDENT, path, ["mcp"])
+    assert pi == f'pi mcp add uitest --exposure direct --description "{desc}" -- "{path}" mcp'
+    cmd, args = ai.cli_command(IDENT, frozen=True)
+    assert ai.snippet(ai.Client.PI, IDENT, None, "", frozen=True) == ai.pi_command(IDENT, cmd, args)
 
 
 class FakeChild:

@@ -20,6 +20,7 @@ from typing import Any, Protocol
 
 from tallyport.branding import Identity
 from tallyport.contracts.settings import SettingsStore
+from tallyport.ui.glossary import t
 
 log = logging.getLogger(__name__)
 CLI_MODULE = __name__.split(".")[0] + ".cli"
@@ -31,6 +32,7 @@ class Client(StrEnum):
     CLAUDE_CODE = "claude_code"
     LM_STUDIO = "lm_studio"
     OPEN_WEBUI = "open_webui"
+    PI = "pi"
 
 
 @dataclass(frozen=True)
@@ -73,9 +75,31 @@ def mcp_servers_json(identity: Identity, command: str, args: list[str]) -> str:
     return json.dumps(entry, indent=2)
 
 
+def _shell_line(parts: list[str]) -> str:
+    """A shell command line: quote the parts that hold a space (Windows paths do)."""
+    return " ".join(f'"{p}"' if " " in p else p for p in parts)
+
+
 def claude_code_command(identity: Identity, command: str, args: list[str]) -> str:
     parts = ["claude", "mcp", "add", identity.app_id, "--scope", "user", "--", command, *args]
-    return " ".join(f'"{p}"' if " " in p else p for p in parts)
+    return _shell_line(parts)
+
+
+def pi_command(identity: Identity, command: str, args: list[str]) -> str:
+    parts = [
+        "pi",
+        "mcp",
+        "add",
+        identity.app_id,
+        "--exposure",
+        "direct",
+        "--description",
+        t("ai.client.pi.description"),
+        "--",
+        command,
+        *args,
+    ]
+    return _shell_line(parts)
 
 
 def open_webui_text(url: str | None, token: str) -> str:
@@ -89,6 +113,8 @@ def snippet(
     command, args = cli_command(identity, frozen=frozen)
     if client is Client.CLAUDE_CODE:
         return claude_code_command(identity, command, args)
+    if client is Client.PI:
+        return pi_command(identity, command, args)
     if client is Client.OPEN_WEBUI:
         return open_webui_text(url, token)
     return mcp_servers_json(identity, command, args)

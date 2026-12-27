@@ -48,6 +48,7 @@ def test_definitions_are_flat() -> None:
     for t in tools.TOOLS:
         d = t.definition()
         assert re.fullmatch(r"[a-z_]+", d["name"])
+        assert d["annotations"] == {"readOnlyHint": True}  # or apps ask before every look
         props = d["inputSchema"]["properties"]
         for p in props.values():
             assert p["type"] in ("string", "integer", "boolean")

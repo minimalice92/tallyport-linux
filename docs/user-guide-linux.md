@@ -85,7 +85,7 @@ Every change is saved at once, and **Search settings** at the top finds any opti
 - **Schedule:** the sync times. **Add a time** adds one, a click on a time removes it. A time that passes while the PC is off runs as soon as it is on again. **Pause syncing** stops automatic syncs for an hour, until tomorrow or until you resume. **Sync now** still works while paused. When the timer is not set up yet, the card shows **Set up**.
 - **Backup:** choose a folder on another drive or in a synced cloud folder, how often to back up (**Back up automatically**) and how many backups to keep. **Back up now** makes one straight away. The **Backup passphrase** protects every backup; keep it somewhere safe, such as a password manager. **Restore a backup…** brings your data and every bank connection back, without connecting any bank again. The newest good backup is never deleted.
 - **Export:** the default folder and date range for **Export to CSV…**, which saves any view of your data for Excel or Google Sheets. Amounts are exact, and each row says its currency; nothing is added up across currencies.
-- **AI access:** on by default, so apps that work with MCP can read your data, read-only. Tick any group, such as Family, that the AI shouldn't see. **Connection details…** shows the address and token; **Set up an AI app…** copies the setting for Claude Desktop, Claude Code, LM Studio or Open WebUI.
+- **AI access:** on by default, so apps that work with MCP can read your data, read-only. Tick any group, such as Family, that the AI shouldn't see. **Connection details…** shows the address and token; **Set up an AI app…** copies the setting for Claude Desktop, Claude Code, LM Studio, Pi or Open WebUI.
 - **Advanced:** **Plaid keys** (kept in your system keyring), **Data folder**, **Database key** (**Change key…** takes a moment), **Import from plaid-sync** for the older command-line tool, **Log detail** for bug reports, and a settings file that never holds keys or passwords.
 
 ### Notifications
@@ -104,7 +104,7 @@ Your data is in an encrypted database on this PC, in a set of documented, read-o
 
 AI access is on by default, so apps that work with MCP can read your data and answer questions such as "How much did I spend on groceries last month?" or "Which subscriptions went up in price this year?". It is read-only.
 
-- Open **Settings → AI access**, choose **Set up an AI app…** and your app (Claude Desktop, Claude Code, LM Studio or Open WebUI), and copy the setting it shows into that app.
+- Open **Settings → AI access**, choose **Set up an AI app…** and your app (Claude Desktop, Claude Code, LM Studio, Pi or Open WebUI), and copy the setting it shows into that app.
 - Untick any group, such as Family, that the AI shouldn't see.
 - Use Tallyport in a chat without web browsing tools, so bank text can't steer the AI toward the internet.
 

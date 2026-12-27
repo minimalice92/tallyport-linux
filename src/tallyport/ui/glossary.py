@@ -499,6 +499,11 @@ TEXT: Final[Mapping[str, str]] = {
     "ai.client.open_webui.steps": "In Open WebUI open Admin Settings, External Tools, add "
     "an MCP (Streamable HTTP) server, and paste the copied address and Bearer token. "
     "Keep {app} running while you use it.",
+    "ai.client.pi": "Pi",
+    "ai.client.pi.description": "Read-only bank data: accounts, balances, transactions and "
+    "spending.",
+    "ai.client.pi.steps": "Paste the copied command into a terminal and run it once. Then "
+    "pi mcp list shows the connection, and new chats can use it.",
     # --- Recovery screen (F31) ------------------------------------------------------------
     "recovery.title": "{app} can't open your data",
     "recovery.body": "The keys {app} keeps in Windows Credential Manager are missing or "
