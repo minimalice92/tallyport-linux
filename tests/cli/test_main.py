@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from tallyport.branding import identity
+from tallyport.branding import APP_ID, identity
 from tallyport.cli import main as cli
 from tallyport.mcp import data, protocol, stdio
 from tallyport.mcp.server import build_server, reader_opener
@@ -337,6 +337,50 @@ def test_autostart_is_linux_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(sys, "platform", "win32")
     err = io.StringIO()
     code = cli.main(["autostart", "enable"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
+def test_menu_entry_enable_and_disable(tmp_path: Path) -> None:
+    """enable writes the apps-menu entry; disable removes it and says so."""
+    directory = tmp_path / "applications"
+    entry = directory / f"{identity().app_id}.desktop"
+    out = io.StringIO()
+    code = cli.main(
+        ["menu-entry", "enable"],
+        store=store(),
+        local_appdata=str(tmp_path),
+        menu_dir=directory,
+        out=out,
+        err=io.StringIO(),
+    )
+    assert code == 0 and "apps-menu entry is installed" in out.getvalue()
+    assert entry.is_file()
+    assert f"-m {APP_ID}.cli gui" in entry.read_text(encoding="utf-8")
+    out = io.StringIO()
+    code = cli.main(
+        ["menu-entry", "disable"],
+        store=store(),
+        local_appdata=str(tmp_path),
+        menu_dir=directory,
+        out=out,
+        err=io.StringIO(),
+    )
+    assert code == 0 and "removed" in out.getvalue()
+    assert not entry.exists()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="linux CLI command")
+def test_menu_entry_rejects_anything_else(tmp_path: Path) -> None:
+    err = io.StringIO()
+    code = cli.main(["menu-entry", "maybe"], store=store(), local_appdata=str(tmp_path), err=err)
+    assert code == cli.EXIT_USAGE and "usage" in err.getvalue()
+
+
+def test_menu_entry_is_linux_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    err = io.StringIO()
+    code = cli.main(["menu-entry", "enable"], store=store(), local_appdata=str(tmp_path), err=err)
     assert code == cli.EXIT_USAGE and "Linux-only" in err.getvalue()
 
 

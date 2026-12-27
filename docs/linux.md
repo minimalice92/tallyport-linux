@@ -24,6 +24,14 @@ python3.14 -m venv .venv
 
 The lock is platform-aware: wxPython and pywin32 install only on Windows, secretstorage and PySide6-Essentials only on Linux, so the same command works everywhere.
 
+After installing, leave an apps-menu entry that opens the window:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m tallyport.cli menu-entry enable
+```
+
+It writes `<app-id>.desktop` into `$XDG_DATA_HOME/applications` (or `~/.local/share/applications`), running `... -m tallyport.cli gui` from this checkout. `menu-entry disable` removes it again; `autostart enable` is the separate login entry that runs the tray.
+
 The Linux package lane (`.github/workflows/linux-package.yml`) also builds a wheel and an sdist on pushes and `v*` tags, uploaded as run artifacts with checksums. The wheel carries the code and the `tallyport` command; its runtime dependencies are the locked requirements, installed beside it:
 
 ```bash
