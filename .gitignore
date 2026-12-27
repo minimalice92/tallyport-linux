@@ -20,3 +20,6 @@ dist/
 
 # Office lock files (they hold the editing user's name)
 ~$*
+
+# Python build output
+*.egg-info/
