@@ -494,9 +494,13 @@ class Dialog(QDialog):
     def fit(self) -> None:
         """As high as its texts need at this width; Qt's own guess leaves holes."""
         box = self.layout()
-        if box is not None and box.hasHeightForWidth():
-            width = max(self.minimumWidth(), self.sizeHint().width(), self.width())
-            self.resize(width, max(self.minimumHeight(), box.totalHeightForWidth(width)))
+        if box is None:
+            return
+        width = max(self.minimumWidth(), self.sizeHint().width(), self.width())
+        # Without a text that wraps, the layout has one height for every width.
+        wraps = box.hasHeightForWidth()
+        height = box.totalHeightForWidth(width) if wraps else box.totalSizeHint().height()
+        self.resize(width, max(self.minimumHeight(), height))
 
     def add_text(self, text: str, role: str = "") -> QLabel:
         w = label(text, role, wrap=True)
