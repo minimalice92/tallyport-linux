@@ -21,11 +21,14 @@ from tallyport import branding
 log = logging.getLogger(__name__)
 
 
-def assets_dir() -> Path:
-    """assets/icons beside the packed executable's files, or in the source tree."""
+def bundle_dir() -> Path:
+    """Where the packed executable's files are, or the source tree."""
     base = getattr(sys, "_MEIPASS", None)
-    root = Path(base) if base else Path(__file__).resolve().parents[3]
-    return root / branding.ASSETS_ICONS
+    return Path(base) if base else Path(__file__).resolve().parents[3]
+
+
+def assets_dir() -> Path:
+    return bundle_dir() / branding.ASSETS_ICONS
 
 
 def icon_path(name: str) -> Path:

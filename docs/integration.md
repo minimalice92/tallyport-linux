@@ -178,7 +178,7 @@ Amounts in the CSV are exact decimal text, and each row carries its currency, so
 
 ## An AI tool through a read-only view
 
-Tallyport has a built-in read-only MCP server, so Claude Desktop, Claude Code, LM Studio, Open WebUI and other apps that work with MCP can answer questions from your data. Set it up in **Options → AI access**; the details are in [AI access](ai-access.md).
+Tallyport has a built-in read-only MCP server, so Claude Desktop, Claude Code, LM Studio, Pi, Open WebUI and other apps that work with MCP can answer questions from your data. Set it up in **Options → AI access**; the details are in [AI access](ai-access.md).
 
 For a tool that doesn't speak MCP but can run a command or read a file, give it one view at a time:
 

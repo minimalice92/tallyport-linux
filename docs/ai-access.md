@@ -6,8 +6,8 @@
 Tallyport has a built-in, read-only server that AI apps can use to answer questions
 about your money from your synced data: "how much did we spend on groceries last
 month?", "when is the card due?", "what subscriptions went up?". It works with MCP
-(the Model Context Protocol), so Claude Desktop, Claude Code, LM Studio, Open WebUI
-and other MCP apps can connect to it. It's on by default and needs nothing else
+(the Model Context Protocol), so Claude Desktop, Claude Code, LM Studio, Pi, Open
+WebUI and other MCP apps can connect to it. It's on by default and needs nothing else
 installed.
 
 ## What it shares, and what it doesn't
@@ -81,6 +81,17 @@ LM Studio uses the same `mcpServers` format. Open Program → Install → Edit
 `mcp.json` and add the same `tallyport` entry as for Claude Desktop. Pick a model
 that supports tool use.
 
+### Pi
+
+Pi (pi.dev) is a terminal AI agent that can run local models. Run once in a terminal:
+
+```
+pi mcp add tallyport --exposure direct --description "Read-only bank data: accounts, balances, transactions and spending." -- "<install folder>\tallyport-cli.exe" mcp
+```
+
+Then `pi mcp list` shows it as connected, and new chats can use the tools. A local
+model keeps the data on your PC.
+
 ### Open WebUI
 
 Open WebUI connects by URL (Streamable HTTP), so it uses the HTTP server that the
@@ -118,7 +129,8 @@ plain decimals in each row's currency. Different currencies are never added toge
 Big answers are cut at 50 rows (up to 500 when asked) and 8,000 characters, and end
 with "showing 1-50 of 312 · cursor: …" so the AI can ask for the next page or narrow
 the question. Transactions count matches only up to 1,000 past the page, so a long
-range shows "of 1050+" rather than an exact total; use spending for totals. Each
+range shows "of 1050+" rather than an exact total; use spending for totals. A complete
+table of more than 5 rows ends with their number ("102 in all"). Each
 query stops after 2 seconds. Transactions default to the last 30
 days, spending to the last 90, balance history to the last 365 (thinned to at most 60
 points per account).

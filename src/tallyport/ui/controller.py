@@ -26,6 +26,7 @@ from tallyport.ui.progresswatch import ProgressView, ProgressWatcher
 from tallyport.ui.services import Services
 from tallyport.ui.traystate import TrayInput, TrayModel, model
 from tallyport.ui.workerclient import JobResult, item_args, sync_args
+from tallyport.worker import activity as activity_mod
 from tallyport.worker.cancel import request_cancel
 
 log = logging.getLogger(__name__)
@@ -68,6 +69,9 @@ class TrayController:
         self.last_run: RunRow | None = None
         self.progress: ProgressView | None = None
         self.syncing = False
+        self.linking = False  # a bank link waits for the user in their browser
+        self.working = False  # another worker command (remove, key change) is running
+        self.activity: activity_mod.Activity | None = None  # what the lock's holder does
         self.recovery = False
         self.on_recovery: Callable[[], None] | None = None
         self.on_restore: Callable[[], None] | None = None  # restore with the data closed
@@ -85,8 +89,8 @@ class TrayController:
     def tick(self) -> int:
         self.s.worker.poll()
         was = self.syncing
-        held = self._mutex_held()
-        self.syncing = held or self.s.worker.running(Command.SYNC.value)
+        before = (self.linking, self.working)
+        self.activity, self.syncing, self.linking, self.working = self._read_state()
         if self.syncing or was:
             p = self.watcher.read()
             if p is not None and (self.syncing or p.finished):
@@ -97,10 +101,33 @@ class TrayController:
         if was and not self.syncing:
             self.refresh_status()
             self._emit("progress_changed")
-        elif self.mono() - self._last_status >= STATUS_EVERY_S:
+        elif (self.linking, self.working) != before or (
+            self.mono() - self._last_status >= STATUS_EVERY_S
+        ):
             self.refresh_status()
         self._update_tray()
         return SYNC_POLL_MS if self.syncing else IDLE_POLL_MS
+
+    def poll_state(self) -> None:
+        """Look again who is using the bank data, without waiting for the next tick."""
+        self.activity, self.syncing, self.linking, self.working = self._read_state()
+        self._update_tray(force=True)
+
+    def _read_state(self) -> tuple[activity_mod.Activity | None, bool, bool, bool]:
+        """Who is using the bank data, as (activity, syncing, linking, working): the sync
+        mutex says whether, activity.json says what for. Without the file (an older
+        worker) a held mutex means a sync."""
+        held = self._mutex_held()
+        path = self.s.activity_path
+        now = activity_mod.read(path) if held and path is not None else None
+        command = now.command if now is not None else None
+        started = {c for c in activity_mod.LINK_COMMANDS if self.s.worker.running(c.value)}
+        linking = command in activity_mod.LINK_COMMANDS or bool(started and command is None)
+        sync = Command.SYNC.value
+        syncing = not linking and (
+            self.s.worker.running(sync) or (held and command in (None, sync))
+        )
+        return now, syncing, linking, held and not linking and not syncing
 
     def _mutex_held(self) -> bool:
         try:
@@ -139,6 +166,8 @@ class TrayController:
             last_run=self.last_run,
             now=self.now(),
             recovery=self.recovery,
+            linking=self.linking,
+            busy=self.working,
         )
 
     def tray_model(self) -> TrayModel:
@@ -176,6 +205,13 @@ class TrayController:
         """Start a sync. False if one is already running, syncs are held, or the
         worker won't start."""
         if self.holding or self.syncing or self.s.worker.running(Command.SYNC.value):
+            return False
+        # Read afresh: the first sync after a link starts from the link's own callback,
+        # when the last tick still says "linking".
+        _, _, linking, working = self._read_state()
+        if linking or working:
+            if trigger is Trigger.MANUAL:
+                self.busy()
             return False
         if refresh:
             if not self.refresh_allowed():
@@ -267,6 +303,16 @@ class TrayController:
         log.info("cancel requested for run %s", run_id)
         return ok
 
+    def cancel_link(self) -> bool:
+        """Stop waiting for the browser: the worker gives the wait up and lets other
+        work go on. False while the link hasn't said which run it is yet."""
+        run_id = self.activity.run_id if self.activity is not None else None
+        if not self.linking or run_id is None:
+            return False
+        ok = request_cancel(self.s.cancel_path, run_id)
+        log.info("asked the bank link of run %s to stop waiting", run_id)
+        return ok
+
     def run_command(
         self,
         args: Sequence[str],
@@ -338,12 +384,15 @@ class TrayController:
 
     def is_busy(self) -> bool:
         """A worker command or a sync is running. Says nothing: for background checks."""
-        return bool(self.syncing or self.s.worker.running())
+        _, syncing, linking, working = self._read_state()
+        return bool(self.syncing or syncing or linking or working or self.s.worker.running())
 
     def busy(self) -> bool:
         """is_busy for something the user asked for: tells them to wait."""
         if self.is_busy():
-            self.tell(UserMessage(t("worker.busy"), "", is_error=False))
+            linking = self._read_state()[2]
+            key = "worker.busy_link" if linking else "worker.busy"
+            self.tell(UserMessage(t(key), "", is_error=False))
             return True
         return False
 

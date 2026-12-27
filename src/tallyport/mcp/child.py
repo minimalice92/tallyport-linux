@@ -99,7 +99,6 @@ def run_http_child(
     instance: str = "",
 ) -> int:
     """Serve Streamable HTTP until `stop` is set or `watch` reaches end of input."""
-    from tallyport.mcp import dashboard
     from tallyport.mcp.data import enable_heap_cap
     from tallyport.mcp.http import HttpHost
     from tallyport.mcp.server import build_server, reader_opener
@@ -114,9 +113,6 @@ def run_http_child(
         port=port,
         allow_other_devices=other,
         ident=ident,
-        summary=lambda: dashboard.summary(
-            reader_opener(store, path=db_path, ident=ident), ident=ident
-        ),
     )
     actual = host.start()
     path = status_path(ident, local_appdata)

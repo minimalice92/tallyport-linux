@@ -42,7 +42,7 @@ def test_glossary_check_flags_ui_text(tmp_path: Path, monkeypatch: pytest.Monkey
     sys.path.insert(0, str(ROOT / "tools"))
     import repo_checks
 
-    ui = tmp_path / repo_checks.UI_DIR
+    ui = tmp_path / repo_checks.UI_DIRS[0]
     ui.mkdir(parents=True)
     (ui / "glossary.py").write_text('TEXT = {"x": "Sync now"}\n', encoding="utf-8")
     (ui / "window.py").write_text(
@@ -56,6 +56,6 @@ def test_glossary_check_flags_ui_text(tmp_path: Path, monkeypatch: pytest.Monkey
         encoding="utf-8",
     )
     monkeypatch.setattr(repo_checks, "ROOT", tmp_path)
-    errs = repo_checks.check_glossary([repo_checks.GLOSSARY, repo_checks.UI_DIR + "window.py"])
+    errs = repo_checks.check_glossary([repo_checks.GLOSSARY, repo_checks.UI_DIRS[0] + "window.py"])
     assert len(errs) == 1
     assert "window.py:6" in errs[0]

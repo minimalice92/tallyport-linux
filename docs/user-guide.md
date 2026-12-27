@@ -9,7 +9,7 @@ italics, inline code, code blocks and links inside them (no tables or images). -
 
 Tallyport keeps an encrypted copy of your bank data on this PC and brings it up to date on its own. This guide is also in the app: right-click the tray icon and choose **Help**.
 
-On **Linux** the tray is a StatusNotifierItem icon: **click** it to open the dashboard in your browser, **right-click** it for Open Dashboard and Quit, and the tooltip shows the status and the dashboard URL. The dashboard is the read-only control panel; the window and tray colours below describe the Windows app. See [Linux](linux.md).
+On **Linux** the tray, the window and the menus are described in the [Linux user guide](user-guide-linux.md).
 
 ## How to use
 
@@ -100,7 +100,7 @@ Your data is in an encrypted database on this PC, in a set of documented, read-o
 
 AI access is on by default, so apps that work with MCP can read your data and answer questions such as "How much did I spend on groceries last month?" or "Which subscriptions went up in price this year?". It is read-only.
 
-- Open **Options → AI access** and choose your app (Claude Desktop, Claude Code, LM Studio or Open WebUI). Tallyport sets it up, or copies the setting for you to paste.
+- Open **Options → AI access** and choose your app (Claude Desktop, Claude Code, LM Studio, Pi or Open WebUI). Tallyport sets it up, or copies the setting for you to paste.
 - Untick any group, such as Family, that the AI shouldn't see.
 - Use Tallyport in a chat without web browsing tools, so bank text can't steer the AI toward the internet.
 

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import html
 import re
+import sys
 from pathlib import Path
 
 from tallyport.ui.glossary import t
-from tallyport.ui.platform import assets_dir
+from tallyport.ui.platform import bundle_dir
 
 USER_GUIDE = Path("docs") / "user-guide.md"
+LINUX_GUIDE = Path("docs") / "user-guide-linux.md"
 SECTIONS = {"how_to_use": "How to use", "whats_next": "What's next"}  # glossary: ok
 _INLINE = [
     (re.compile(r"`([^`]+)`"), r"<code>\1</code>"),
@@ -108,11 +110,15 @@ def section(markdown: str, title: str) -> str | None:
 
 
 def user_guide(root: Path | None = None) -> str | None:
-    path = (root or assets_dir()) / USER_GUIDE
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return None
+    """This system's guide; the general one where there is none."""
+    folder = root or bundle_dir()
+    names = (LINUX_GUIDE, USER_GUIDE) if sys.platform == "linux" else (USER_GUIDE,)
+    for name in names:
+        try:
+            return (folder / name).read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return None
 
 
 def help_page(topic: str, root: Path | None = None) -> str:

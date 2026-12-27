@@ -49,10 +49,19 @@ jobs:
           EOF
           python -m pip install --require-hashes --no-deps -r /tmp/runtime-linux.txt -r requirements/dev.txt
 
+      - name: System libraries for the Qt window's tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+
       - name: Lint and format
         run: |
           ruff check .
           ruff format --check .
 
-      - name: Tests (recorded, no network; coverage gated on Windows CI)
-        run: python -m pytest -m "not sandbox" -q
+      - name: Tests (recorded, no network; Windows CI gates the coverage of all but the Qt window)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          coverage run -m pytest -m "not sandbox" -q
+          coverage report --include="src/tallyport/gui/*" --omit="tests/*" --fail-under=70

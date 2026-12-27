@@ -5,14 +5,18 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tallyport.contracts.platform import NotificationKind
-from tallyport.ui import helpdoc, wizard
+from tallyport.ui import about, helpdoc, wizard
 from tallyport.ui import notifications as nt
 from tallyport.ui.controller import TrayController
 from tallyport.ui.data import BankRow, NoticeRow, StatusSnapshot
+from tallyport.ui.glossary import t
 from tallyport.ui.services import Services
 from tallyport.ui.uistate import UiState, UiStateFile
 
@@ -20,6 +24,7 @@ from .conftest import FIXTURE_NOW, MemorySettings
 from .test_options import Keys
 
 NOW = dt.datetime(2026, 6, 1, 12, tzinfo=dt.UTC)
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def bank(cid: str = "c1", health: str = "ok", consent: dt.datetime | None = None) -> BankRow:
@@ -201,6 +206,21 @@ def test_help_page(tmp_path: Path) -> None:
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "user-guide.md").write_text("## What's next\n\nSoon.", encoding="utf-8")
     assert "Soon." in helpdoc.help_page("whats_next", tmp_path)
+    assert "<p>" in helpdoc.help_page("how_to_use", tmp_path)
+
+
+def test_the_guide_and_the_notices_are_found_without_naming_a_folder() -> None:
+    for topic in helpdoc.SECTIONS:
+        assert t("help.missing") not in helpdoc.help_page(topic)
+    assert about.notices_text() == (ROOT / about.NOTICES_FILE).read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux has its own guide")
+def test_linux_shows_its_own_guide_first(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    for name, text in (("user-guide.md", "Tray."), ("user-guide-linux.md", "Window.")):
+        (tmp_path / "docs" / name).write_text(f"## How to use\n\n{text}", encoding="utf-8")
+    assert "Window." in helpdoc.help_page("how_to_use", tmp_path)
     assert "<p>" in helpdoc.help_page("how_to_use", tmp_path)
 
 

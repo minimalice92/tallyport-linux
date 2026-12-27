@@ -20,6 +20,7 @@ from typing import Any, Protocol
 
 from tallyport.branding import Identity
 from tallyport.contracts.settings import SettingsStore
+from tallyport.ui.glossary import t
 
 log = logging.getLogger(__name__)
 CLI_MODULE = __name__.split(".")[0] + ".cli"
@@ -31,6 +32,7 @@ class Client(StrEnum):
     CLAUDE_CODE = "claude_code"
     LM_STUDIO = "lm_studio"
     OPEN_WEBUI = "open_webui"
+    PI = "pi"
 
 
 @dataclass(frozen=True)
@@ -58,7 +60,13 @@ def cli_command(identity: Identity, *, frozen: bool | None = None) -> tuple[str,
     is_frozen = getattr(sys, "frozen", False) if frozen is None else frozen
     if is_frozen:
         return str(Path(sys.executable).with_name(identity.exe_cli)), ["mcp"]
-    return sys.executable, ["-m", CLI_MODULE, "mcp"]
+    run = ["-m", CLI_MODULE, "mcp"]
+    if sys.platform == "linux":
+        # The AI app starts it without this app's environment, so it has to be told
+        # where the package is, as the timer and the autostart entry are.
+        source = Path(__file__).resolve().parents[2]
+        return "/usr/bin/env", [f"PYTHONPATH={source}", sys.executable, *run]
+    return sys.executable, run
 
 
 def mcp_servers_json(identity: Identity, command: str, args: list[str]) -> str:
@@ -67,9 +75,31 @@ def mcp_servers_json(identity: Identity, command: str, args: list[str]) -> str:
     return json.dumps(entry, indent=2)
 
 
+def _shell_line(parts: list[str]) -> str:
+    """A shell command line: quote the parts that hold a space (Windows paths do)."""
+    return " ".join(f'"{p}"' if " " in p else p for p in parts)
+
+
 def claude_code_command(identity: Identity, command: str, args: list[str]) -> str:
     parts = ["claude", "mcp", "add", identity.app_id, "--scope", "user", "--", command, *args]
-    return " ".join(f'"{p}"' if " " in p else p for p in parts)
+    return _shell_line(parts)
+
+
+def pi_command(identity: Identity, command: str, args: list[str]) -> str:
+    parts = [
+        "pi",
+        "mcp",
+        "add",
+        identity.app_id,
+        "--exposure",
+        "direct",
+        "--description",
+        t("ai.client.pi.description"),
+        "--",
+        command,
+        *args,
+    ]
+    return _shell_line(parts)
 
 
 def open_webui_text(url: str | None, token: str) -> str:
@@ -83,6 +113,8 @@ def snippet(
     command, args = cli_command(identity, frozen=frozen)
     if client is Client.CLAUDE_CODE:
         return claude_code_command(identity, command, args)
+    if client is Client.PI:
+        return pi_command(identity, command, args)
     if client is Client.OPEN_WEBUI:
         return open_webui_text(url, token)
     return mcp_servers_json(identity, command, args)

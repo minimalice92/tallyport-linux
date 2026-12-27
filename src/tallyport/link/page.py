@@ -10,7 +10,11 @@ Security; M0 spike, hardened).
   Plaid's CDN and the inline nonce'd script; no referrer, no caching.
 - `on_result` runs inside the request, before the browser gets its reply, so the
   public token is exchanged and stored first (rule 17).
-- Stops after one result, or when the link token expires.
+- Stops after one result, when the link token expires, or when nobody is there any
+  more: the tab was closed (the page says so as it goes), the browser never opened the
+  page, the page fell silent for a long time (a crashed browser), or the app asked to
+  stop waiting. The worker holds the sync lock while it waits, so a forgotten tab must
+  not keep it for the hours a link token lives.
 - Logs nothing about requests; never sees an access token.
 
 User-visible text comes from `text(key)`, so the tray's glossary (rule 22) can
@@ -26,6 +30,7 @@ import secrets
 import socket
 import socketserver
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +39,15 @@ from typing import Any, Final
 log = logging.getLogger(__name__)
 
 MAX_BODY: Final = 64 * 1024
+POLL_S: Final = 0.25
+# The page was closed: a reload asks for it again at once, so a short grace is enough.
+CLOSED_GRACE_S: Final = 5.0
+OPEN_WITHIN_S: Final = 600.0  # the browser never asked for the page
+# A page that stopped reporting without saying goodbye. Long on purpose: browsers slow
+# down hidden tabs while the bank's own window is in front, and giving up on a sign-in
+# that then succeeds would waste a bank connection for good.
+SILENT_S: Final = 1800.0
+PING_MS: Final = 15_000
 LINK_JS: Final = "https://cdn.plaid.com/link/v2/stable/link-initialize.js"
 
 DEFAULT_TEXT: Final[Mapping[str, str]] = {
@@ -71,7 +85,7 @@ PAGE: Final = """<!DOCTYPE html>
 <script nonce="{nonce}">
 const T = {texts};
 const msg = (k) => {{ document.getElementById("msg").textContent = T[k]; }};
-const post = (body) => fetch("result", {{method: "POST",
+const post = (body) => fetch("result", {{method: "POST", keepalive: true,
   headers: {{"Content-Type": "application/json"}}, body: JSON.stringify(body)}})
   .then((r) => r.json()).then((r) => msg(r.ok ? r.message : "link.failed"))
   .catch(() => msg("link.failed"));
@@ -89,6 +103,11 @@ const handler = Plaid.create({{
   }},
 }});
 document.getElementById("open").onclick = () => handler.open();
+const tell = (path) => navigator.sendBeacon(path,
+  new Blob(["{{}}"], {{type: "application/json"}}));
+setInterval(() => tell("alive"), {ping_ms});
+window.addEventListener("pageshow", () => tell("alive"));
+window.addEventListener("pagehide", () => tell("closed"));
 </script></body></html>
 """
 
@@ -116,7 +135,7 @@ class _ExclusiveServer(ThreadingHTTPServer):
 class PageResult:
     """What the page reported: success with a public token, Link's exit, or timeout."""
 
-    kind: str  # "success", "exit", "timeout"
+    kind: str  # "success", "exit", "timeout", "gone" (page closed), "cancelled"
     public_token: str | None = None
     exit_status: str | None = None
     error_code: str | None = None
@@ -160,6 +179,7 @@ class LinkPage:
         *,
         text: Callable[[str], str] | None = None,
         title_key: str = "link.page_title",
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._token = link_token
         self._on_result = on_result
@@ -170,6 +190,10 @@ class LinkPage:
         self.result: PageResult | None = None
         self._done = threading.Event()
         self._lock = threading.Lock()
+        self._clock = clock
+        self._opened = False  # the browser asked for the page
+        self._seen = clock()  # the last sign of life (or the start)
+        self._closed_at: float | None = None
         self._httpd = _ExclusiveServer(("127.0.0.1", 0), self._handler())
         self._httpd.daemon_threads = True
         self.port: int = self._httpd.server_address[1]
@@ -184,6 +208,7 @@ class LinkPage:
             csp=html.escape(CSP.format(nonce=self.nonce), quote=True),
             nonce=self.nonce,
             link_js=LINK_JS,
+            ping_ms=PING_MS,
             title=html.escape(self._text(self._title_key)),
             intro=html.escape(texts["link.intro"]),
             open=html.escape(texts["link.open"]),
@@ -207,6 +232,26 @@ class LinkPage:
             finally:
                 self._done.set()
         return 200, {"ok": ok, "message": key}
+
+    def _alive(self, *, opened: bool = False) -> None:
+        with self._lock:
+            self._opened = self._opened or opened
+            self._seen = self._clock()
+            self._closed_at = None  # a reload, or back from another page
+
+    def _left(self) -> None:
+        with self._lock:
+            self._closed_at = self._clock()
+
+    def _abandoned(self) -> bool:
+        """Nobody is at the page any more. Never while a result is being handled."""
+        with self._lock:
+            if self.result is not None:
+                return False
+            now = self._clock()
+            if self._closed_at is not None:
+                return now - self._closed_at >= CLOSED_GRACE_S
+            return now - self._seen >= (SILENT_S if self._opened else OPEN_WITHIN_S)
 
     def _handler(self) -> type[BaseHTTPRequestHandler]:
         page = self
@@ -257,14 +302,16 @@ class LinkPage:
 
             def do_GET(self) -> None:
                 if self._host_ok() and self.path == f"/{page.path_token}/link.html":
+                    page._alive(opened=True)
                     self._reply(200, page.html(), "text/html; charset=utf-8")
                 else:
                     self._reply(404)
 
             def do_POST(self) -> None:
+                name = self.path.removeprefix(f"/{page.path_token}/")
                 if (
                     not self._host_ok()
-                    or self.path != f"/{page.path_token}/result"
+                    or name not in ("result", "alive", "closed")
                     or self.headers.get("Origin") != self._origin()
                     or not (self.headers.get("Content-Type") or "").startswith("application/json")
                 ):
@@ -284,6 +331,10 @@ class LinkPage:
                 if not isinstance(body, dict):
                     self._reply(400)
                     return
+                if name != "result":
+                    page._alive() if name == "alive" else page._left()
+                    self._reply(204)
+                    return
                 code, out = page._handle_result(body)
                 self._reply(code, json.dumps(out).encode(), "application/json")
 
@@ -294,17 +345,34 @@ class LinkPage:
 
         return Handler
 
-    def serve(self, timeout_s: float) -> PageResult:
+    def serve(self, timeout_s: float, cancelled: Callable[[], bool] = lambda: False) -> PageResult:
+        """Wait for the page's result. `cancelled` is the app's "Stop waiting"."""
         thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
         thread.start()
+        why = PageResult("timeout", error_code="LINK_EXPIRED")
+        deadline = self._clock() + max(0.0, timeout_s)
         try:
-            self._done.wait(max(0.0, timeout_s))
+            while not self._done.wait(min(POLL_S, max(0.0, deadline - self._clock()))):
+                with self._lock:
+                    busy = self.result is not None  # exchanging the token: see it through
+                if busy:
+                    self._done.wait()
+                    break
+                if cancelled():
+                    why = PageResult("cancelled")
+                    break
+                if self._abandoned():
+                    log.info("the link page was closed or never opened; stopped waiting")
+                    why = PageResult("gone")
+                    break
+                if self._clock() >= deadline:
+                    break
         finally:
             self._httpd.shutdown()
             self._httpd.server_close()
             thread.join(timeout=5)
-        with self._lock:
-            return self.result or PageResult("timeout", error_code="LINK_EXPIRED")
+        with self._lock:  # held while a token is stored: one that just arrived is seen through
+            return self.result or why
 
     def close(self) -> None:
         self._httpd.server_close()

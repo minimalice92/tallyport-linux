@@ -32,10 +32,11 @@ TRIAL_LIMITS = Limits(
 
 @runtime_checkable
 class GroupEditor(Protocol):
-    """Lane A's user data store also adds and renames groups (Connections tab)."""
+    """Lane A's user data store also keeps the groups (Connections tab)."""
 
     def add_group(self, name: str) -> None: ...
     def rename_group(self, old: str, new: str) -> None: ...
+    def remove_group(self, name: str) -> None: ...
 
 
 @runtime_checkable
@@ -108,6 +109,7 @@ class Services:
     startup: StartupEntry | None = None
     csv: CsvExport | None = None  # Export to CSV (F10), through a read-only reader
     worker_path: str = ""
+    activity_path: Path | None = None  # what the lock's holder is doing (worker.activity)
     versions: dict[str, str] = field(default_factory=dict)
     close: Callable[[], None] = lambda: None
     # Close the tray's connection while the worker changes the database key, and open

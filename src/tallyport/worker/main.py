@@ -70,6 +70,7 @@ from tallyport.platform import (
 from tallyport.storage.cipher import WrongKeyError
 from tallyport.storage.keys import KeyInvalid, KeyMissing
 from tallyport.storage.migrator import SchemaTooNew
+from tallyport.worker import activity
 from tallyport.worker import schedule as sch
 from tallyport.worker.cancel import FileCancel
 from tallyport.worker.files import write_atomic
@@ -245,9 +246,12 @@ class Outcome:
 
 
 class _Locks:
-    """The sync mutex plus the database lock, both or neither."""
+    """The sync mutex plus the database lock, both or neither. While they are held,
+    activity.json says which command holds them, for the tray."""
 
-    def __init__(self, env: Env) -> None:
+    def __init__(self, env: Env, command: Command) -> None:
+        self._command = command
+        self._activity = env.identity.activity_path(env.local_appdata)
         self._mutex = env.mutex(env.identity)
         self._file = env.db_lock(sync_lock_path(env.identity, env.local_appdata))
 
@@ -255,11 +259,13 @@ class _Locks:
         if not self._mutex.acquire(timeout_s):
             return False
         if self._file.acquire(timeout_s):
+            activity.announce(self._activity, self._command.value)
             return True
         self._mutex.release()
         return False
 
     def release(self) -> None:
+        activity.clear(self._activity)
         self._file.release()
         self._mutex.release()
 
@@ -324,7 +330,7 @@ class Worker:
                         run_id=run_id,
                         message_key=MessageKey.SKIPPED_PAUSED,
                     )
-        locks = _Locks(self.env)
+        locks = _Locks(self.env, Command.SYNC)
         if not locks.acquire(0.0):
             run_id = self._skip(trigger, refresh, "running")
             return self._status(
@@ -427,7 +433,7 @@ class Worker:
     def _with_locks(
         self, command: Command, fn: Callable[[], Outcome], wait_s: float = LOCK_WAIT_S
     ) -> Outcome:
-        locks = _Locks(self.env)
+        locks = _Locks(self.env, command)
         if not locks.acquire(wait_s):
             return self._status(command, ExitCode.SKIPPED_RUNNING, message_key=MessageKey.BUSY)
         try:
@@ -449,6 +455,10 @@ class Worker:
         # The worker owns the run (R3): begun here, finished with the outcome below,
         # so the session's Plaid calls are recorded under it.
         run_id = self.s.begin_run(Trigger.LINK.value, refresh=False)
+        ident, appdata = self.env.identity, self.env.local_appdata
+        FileCancel(ident.cancel_path(appdata), run_id).clear_stale()
+        # With the run known, "Stop waiting" in the tray can cancel this link.
+        activity.announce(ident.activity_path(appdata), command.value, run_id)
         try:
             out: LinkOutcome = self.s.link_session(run_id).run(mode, item_id, self.env.open_browser)
         except ProviderError as ex:
@@ -730,7 +740,7 @@ def default_services(env: Env) -> WorkerServices:
 def finish_interrupted_rotation(services: WorkerServices, env: Env) -> None:
     """Before the database opens: settle a key rotation a crash interrupted (lane B),
     holding the sync mutex. If a sync holds it, that process has already done this."""
-    locks = _Locks(env)
+    locks = _Locks(env, Command.ROTATE_KEY)
     if not locks.acquire(0.0):
         return
     try:
@@ -909,7 +919,7 @@ def _disconnect_all(services: WorkerServices, env: Env) -> tuple[bool, list[Bank
     """The user ticked "disconnect every bank": /item/remove for each connection, once
     each (never retried), under the sync locks. A connection Plaid no longer knows
     (ITEM_NOT_FOUND) counts as disconnected. Slots are not given back (rule 3)."""
-    locks = _Locks(env)
+    locks = _Locks(env, Command.UNINSTALL_CLEANUP)
     if not locks.acquire(LOCK_WAIT_S):
         log.error("disconnect: a sync is still running")
         return False, []

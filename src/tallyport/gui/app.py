@@ -1,433 +1,366 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Linux window: a Qt port of the wx app's one Properties-style window.
-
-Four tabs mirror the wx window — General, Connections, Accounts, Settings. Data
-comes from the same read-only dashboard summary the web dashboard serves, over a
-read session of its own; every action that touches Plaid goes through the worker
-subprocess (rule 5), started with ui.workerclient.WorkerClient exactly as the wx
-tray starts it. The first-run wizard (gui.wizard) and the update check
-(gui.updates) run from here, and the tray opens this window on click.
+"""The Linux app: tray icon and window in one process, the counterpart of `ui.app` and
+`ui.pages`. It never calls Plaid: every bank action starts the worker (rule 5).
 """
 
 from __future__ import annotations
 
-import datetime as dt
 import logging
-import sys
-import webbrowser
-from collections.abc import Sequence
-from decimal import Decimal
-from pathlib import Path
-from typing import Any, Final
+import signal
+from collections.abc import Callable
+from typing import Final
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QApplication,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QMainWindow,
-    QMessageBox,
-    QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
-    QTabWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
-from tallyport import money
 from tallyport.branding import Identity
-from tallyport.contracts.platform import SecretStore
-from tallyport.contracts.settings import SettingsStore
-from tallyport.contracts.worker import Command, Trigger
-from tallyport.mcp import dashboard
-from tallyport.mcp.server import reader_opener
-from tallyport.platform.linux import FileLock, state_dir
-from tallyport.ui import formatting, glossary
-from tallyport.ui import wizard as uiwizard
+from tallyport.gui import TABS, forms, schedule
+from tallyport.gui.about import AboutDialog
+from tallyport.gui.helpview import show_help
+from tallyport.gui.platform import DesktopStartup, SingleInstance, WakeWatch, tray_ready
+from tallyport.gui.theme import Theme
+from tallyport.gui.tray import Tray
+from tallyport.gui.widgets import show_message
+from tallyport.gui.window import MainWindow
+from tallyport.platform.linux import state_dir
+from tallyport.ui import pages, wiring, wizard
+from tallyport.ui.aiaccess import AiHost, Tokens, lane_i_factory
+from tallyport.ui.app import split_action
+from tallyport.ui.controller import TrayController
+from tallyport.ui.errors import UserMessage
 from tallyport.ui.glossary import t
-from tallyport.ui.workerclient import JobResult, WorkerClient, item_args, sync_args
+from tallyport.ui.notifications import NotificationCenter
+from tallyport.ui.pause import PauseChoice
+from tallyport.ui.platform import QuitSignal, app_icon_path
+from tallyport.ui.services import Services
+from tallyport.ui.traystate import Action
+from tallyport.ui.updates import UpdateWatcher
 
 log = logging.getLogger(__name__)
 
-REFRESH_MS: Final = 15_000  # how often the window re-reads the summary
-POLL_MS: Final = 500  # how often finished worker jobs are collected
-
-TABS: Final = ("general", "connections", "accounts", "settings")
+TRAY_WAIT_MS: Final = 500
+TRAY_WAIT_TRIES: Final = 40  # 20 s: at sign-in the panel can come up after the app
 
 
-class _UpdateThread(QThread):
-    """The update check off the UI thread; the result arrives as `done`."""
+class _Later(QObject):
+    """Runs a callable on the UI thread, from any thread."""
 
-    done = Signal(object)
+    call = Signal(object)
 
-    def __init__(self, settings: SettingsStore, *, force: bool) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self._settings = settings
-        self._force = force
-
-    def run(self) -> None:
-        from tallyport.gui import updates
-
-        try:
-            self.done.emit(updates.check(self._settings, force=self._force))
-        except Exception as ex:  # network and feed problems are answers too
-            log.warning("update check failed: %s", type(ex).__name__)
-            self.done.emit(None)
+        self.call.connect(lambda fn: fn())
 
 
-def _money(value: object, currency: object) -> str:
-    """A balance the way the wx app shows it; the raw value if that fails."""
-    if value is None:
-        return ""
-    try:
-        exponent = money.exponent_for(str(currency or ""))
-        return money.format_minor(money.to_minor(Decimal(str(value)), exponent), exponent)
-    except Exception:
-        return str(value)
+class App:
+    """One run on one set of open services; a restore ends it and starts a new one."""
 
-
-def _when(value: object) -> str:
-    """`formatting.when` over an ISO string the summary carries; '' if unusable."""
-    if not value:
-        return ""
-    try:
-        return formatting.when(dt.datetime.fromisoformat(str(value)))
-    except ValueError:
-        return str(value)
-
-
-def _table(headers: Sequence[str]) -> QTableWidget:
-    table = QTableWidget(0, len(headers))
-    table.setHorizontalHeaderLabels(list(headers))
-    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-    table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-    table.verticalHeader().setVisible(False)
-    return table
-
-
-def _fill(table: QTableWidget, rows: Sequence[Sequence[object]]) -> None:
-    table.setRowCount(0)
-    for values in rows:
-        row = table.rowCount()
-        table.insertRow(row)
-        for col, value in enumerate(values):
-            table.setItem(row, col, QTableWidgetItem(str(value)))
-    table.resizeColumnsToContents()
-
-
-class Window(QMainWindow):
-    """The one window: General, Connections, Accounts and Settings tabs."""
-
-    def __init__(
-        self,
-        *,
-        ident: Identity,
-        store: SecretStore,
-        db_path: Path | None = None,
-        local_appdata: str | None = None,
-        settings: SettingsStore | None = None,
-    ) -> None:
-        super().__init__()
-        self.ident = ident
-        self._store = store
-        self._opener = reader_opener(store, path=db_path, ident=ident)
-        if settings is None:
-            from tallyport.config.settings_store import DbSettingsStore
-            from tallyport.worker.wiring import open_app_database
-
-            self._settings: SettingsStore = DbSettingsStore(
-                open_app_database(store, ident, local_appdata)
+    def __init__(self, qt: QApplication, theme: Theme, services: Services) -> None:
+        self.qt = qt
+        self.theme = theme
+        self.services = services
+        self.closed = False
+        self.restarted: Callable[[App], None] = lambda _app: None
+        self.later = _Later()
+        self.tray = Tray(self.on_action)
+        self.controller = c = TrayController(services, self.tray)
+        self.has_tray = QSystemTrayIcon.isSystemTrayAvailable()
+        self.window = MainWindow(
+            c,
+            theme,
+            close_to_tray=self._close_to_tray,
+            on_quit=self.quit,
+            on_help=lambda: show_help(self.window, c),
+            on_about=lambda: AboutDialog(self.window, services).show(),
+        )
+        c.listeners.append(self.window)
+        c.listeners.append(self)
+        self.state_file = pages.ui_state_file(services)
+        self.notifications = NotificationCenter(c, self.tray, self.state_file, self.on_action)
+        c.listeners.append(self.notifications)
+        if services.secrets is not None:
+            c.ai = AiHost(
+                services.settings,
+                lane_i_factory(services.identity),
+                Tokens(services.secrets, services.identity),
+                on_port=lambda _port: self.later.call.emit(c.emit_status),
             )
-        else:
-            self._settings = settings
-        self._client = WorkerClient(ident)
-        self._connection_rows: list[dict[str, Any]] = []
-        self._update_thread: _UpdateThread | None = None
-        # The tray probes this lock before launching a window, so a click never
-        # opens a second one; flock releases it if this process dies.
-        self._gui_lock = FileLock(state_dir(ident) / "gui.lock")
-        self._gui_lock.acquire()
-        self.setWindowTitle(t("gui.window.title"))
+            c.listeners.append(c.ai)
+            c.ai.apply()
+        self.updates = UpdateWatcher(
+            c, self.state_file, self.tray, self.on_action, state=self.notifications.state
+        )
+        c.listeners.append(self.updates)
+        c.on_recovery = lambda: QTimer.singleShot(0, self._recover)
+        c.on_restore = lambda: QTimer.singleShot(0, self._restore)
+        self.wake = WakeWatch()
+        self.quit_signal = QuitSignal(services.identity, create=False)  # `run` made it
+        self.timer = QTimer()
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self._tick)
 
-        tabs = QTabWidget()
-        tabs.addTab(self._general_tab(), t("gui.tab.general"))
-        tabs.addTab(self._connections_tab(), t("gui.tab.connections"))
-        tabs.addTab(self._accounts_tab(), t("gui.tab.accounts"))
-        tabs.addTab(self._settings_tab(), t("gui.tab.settings"))
-        self.setCentralWidget(tabs)
+    def start(self, tab: str | None) -> None:
+        """`tab` None: stay in the tray, unless there is none or set-up is still due."""
+        self.controller.refresh_status()
+        self._tick()
+        setup = wizard.needed(self.state_file.load())
+        if tab or setup or not self.has_tray:
+            self.window.show_tab(tab or "general")
+        if setup:
+            QTimer.singleShot(0, self._set_up)
 
-        self._poll_timer = QTimer(self)
-        self._poll_timer.timeout.connect(self._client.poll)
-        self._poll_timer.start(POLL_MS)
-        self._refresh_timer = QTimer(self)
-        self._refresh_timer.timeout.connect(self.refresh)
-        self._refresh_timer.start(REFRESH_MS)
-        self.refresh()
-        QTimer.singleShot(0, lambda: self._check_updates(force=False))
-
-    # --- the tabs -------------------------------------------------------------------------
-
-    def _general_tab(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        self._status = QLabel("")
-        self._status.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self._status)
-        row = QHBoxLayout()
-        self._sync_button = QPushButton(t("gui.sync_now"))
-        self._sync_button.clicked.connect(self._sync_now)
-        row.addWidget(self._sync_button)
-        self._refresh_button = QPushButton(t("gui.refresh"))
-        self._refresh_button.clicked.connect(self.refresh)
-        row.addWidget(self._refresh_button)
-        row.addStretch(1)
-        layout.addLayout(row)
-        self._message = QLabel("")
-        layout.addWidget(self._message)
-        updates_row = QHBoxLayout()
-        self._update_button = QPushButton(t("gui.check_updates"))
-        self._update_button.clicked.connect(lambda: self._check_updates(force=True))
-        updates_row.addWidget(self._update_button)
-        updates_row.addStretch(1)
-        layout.addLayout(updates_row)
-        self._update_label = QLabel("")
-        layout.addWidget(self._update_label)
-        layout.addStretch(1)
-        return page
-
-    def _connections_tab(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        self._connections = _table(("Connection", "Bank", "Health", "Needs action", "Data as of"))
-        layout.addWidget(self._connections)
-        row = QHBoxLayout()
-        self._link_button = QPushButton(t("gui.link_bank"))
-        self._link_button.clicked.connect(self._link_bank)
-        row.addWidget(self._link_button)
-        self._relogin_button = QPushButton(t("gui.relogin"))
-        self._relogin_button.clicked.connect(self._relogin)
-        row.addWidget(self._relogin_button)
-        self._remove_button = QPushButton(t("gui.remove"))
-        self._remove_button.clicked.connect(self._remove)
-        row.addWidget(self._remove_button)
-        row.addStretch(1)
-        layout.addLayout(row)
-        return page
-
-    def _accounts_tab(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        self._accounts = _table(("Account", "Bank", "Type", "Balance", "Currency", "Data as of"))
-        layout.addWidget(self._accounts)
-        return page
-
-    def _settings_tab(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        form = QHBoxLayout()
-        form.addWidget(QLabel(t("gui.schedule_times")))
-        self._times = QLineEdit("")
+    def _tick(self) -> None:
+        if self.closed:
+            return
+        if self.quit_signal.is_set():
+            self.quit()
+            return
         try:
-            current = self._settings.get("schedule.times")
+            if self.wake.woke():
+                self.controller.on_wake()
+            delay = self.controller.tick()
         except Exception:
-            current = None
-        default = "00:00, 06:00, 12:00, 18:00"
-        self._times.setText(", ".join(str(v) for v in current or []) or default)
-        form.addWidget(self._times)
-        apply_button = QPushButton(t("gui.apply"))
-        apply_button.clicked.connect(self._apply_schedule)
-        form.addWidget(apply_button)
-        layout.addLayout(form)
-        self._settings_message = QLabel("")
-        layout.addWidget(self._settings_message)
-        layout.addStretch(1)
-        return page
+            log.exception("tray tick failed")
+            delay = 1000
+        self.timer.start(delay)
 
-    # --- data -------------------------------------------------------------------------------
-
-    def refresh(self) -> None:
-        """Re-read the dashboard summary and refill the window."""
+    def _close_to_tray(self) -> bool:
+        if self.closed or not self.has_tray:
+            return False  # without an icon a hidden window could not be opened again
         try:
-            summary = dashboard.summary(self._opener, ident=self.ident)
-        except Exception as ex:
-            log.warning("dashboard summary failed: %s", type(ex).__name__)
-            self._status.setText(t("gui.unreadable"))
-            return
-        connections = summary.get("connections") or []
-        accounts = summary.get("accounts") or []
-        self._connection_rows = [dict(c) for c in connections]
-        if not connections:
-            self._status.setText(t("gui.no_data"))
+            return bool(self.services.settings.get("startup.close_to_tray"))
+        except Exception:
+            return True
+
+    def on_action(self, action: str) -> None:
+        name, arg = split_action(action)
+        c = self.controller
+        do: dict[str, Callable[[], object]] = {
+            Action.SYNC_NOW: c.sync_now,
+            Action.CANCEL: c.cancel_sync,
+            Action.STOP_LINK: self._stop_link,
+            Action.RELOGIN: lambda: c.relogin(arg),
+            Action.OPEN: lambda: self.window.show_tab(self.window.shown.tab),
+            Action.TAB: lambda: self.window.show_tab(arg),
+            Action.HELP: lambda: show_help(None, c),
+            Action.PAUSE: lambda: c.pause(PauseChoice(arg)),
+            Action.RESUME: c.resume,
+            Action.EXIT: self.quit,
+        }
+        if name in do:
+            do[name]()
+
+    def _stop_link(self) -> None:
+        self.window.show_tab("connections")
+        self.window.connections.stop_link()
+
+    # --- controller.Listener ------------------------------------------------------------------
+    def status_changed(self) -> None:
+        pass
+
+    def progress_changed(self) -> None:
+        pass
+
+    def message(self, msg: UserMessage) -> None:
+        """In the window when it is open, else (a tray menu action) as a dialog."""
+        dialog = QApplication.activeModalWidget()
+        if dialog is None and self.window.isVisible():
+            self.window.show_message(msg)
         else:
-            lines = [
-                t("gui.health", health=summary.get("overall_health", "unknown")),
-                t("gui.data_as_of", when=_when(summary.get("as_of")) or "—"),
-                t("gui.account_count", count=len(accounts)),
-            ]
-            self._status.setText("\n".join(lines))
-        _fill(
-            self._connections,
-            [
-                (
-                    c.get("name", ""),
-                    c.get("bank", ""),
-                    c.get("health", ""),
-                    "yes" if c.get("needs_action") else "no",
-                    _when(c.get("data_as_of")),
-                )
-                for c in self._connection_rows
-            ],
-        )
-        _fill(
-            self._accounts,
-            [
-                (
-                    a.get("nickname", ""),
-                    a.get("bank", ""),
-                    a.get("type", ""),
-                    _money(a.get("balance"), a.get("currency")),
-                    a.get("currency", ""),
-                    _when(a.get("balance_as_of")),
-                )
-                for a in accounts
-            ],
-        )
+            QTimer.singleShot(0, lambda: show_message(dialog, msg))
 
-    # --- worker actions (rule 5: only through the worker) -----------------------------------
+    # --- set-up, recovery and restore ------------------------------------------------------------
+    def _set_up(self) -> None:
+        from tallyport.gui.wizard import SetupWizard
 
-    def _on_worker_done(self, result: JobResult) -> None:
-        self._sync_button.setEnabled(True)
-        self._sync_button.setText(t("gui.sync_now"))
-        key = result.message_key
-        if key and glossary.has(key):
-            self._message.setText(t(key))
+        state = self.state_file.load()  # the notifications may have saved since
+        add_bank = SetupWizard(self.window, self.controller, state).run()
+        if self.closed or not state.wizard_done:
+            return
+        current = self.state_file.load()
+        current.wizard_done = True
+        self.state_file.save(current)
+        self.notifications.state.wizard_done = True
+        self.controller.refresh_status()
+        if add_bank:
+            self.window.show_tab("connections")
+            self.window.connections.start_add()
+
+    def _folder(self) -> str:
+        try:
+            return str(self.services.settings.get("backup.folder") or "")
+        except Exception:
+            log.exception("could not read the backup folder")
+            return ""
+
+    def _recover(self) -> None:
+        """The worker could not read the keys: close the data, offer the ways out, then
+        start again and sync."""
+        folder, ident = self._folder(), self.services.identity
+        self.shutdown()
+        again = forms.ask_recovery(None, wiring.recovery_kit(ident), folder)
+        if again is forms.Outcome.RETRY:
+            self._again(sync=True)
         else:
-            self._message.setText(t("gui.worker_done", command=result.command))
-        self.refresh()
+            self.qt.quit()
 
-    def _sync_now(self) -> None:
-        self._sync_button.setEnabled(False)
-        self._sync_button.setText(t("gui.sync_running"))
-        job = self._client.start(sync_args(Trigger.MANUAL), on_done=self._on_worker_done)
-        if job is None:
-            self._sync_button.setEnabled(True)
-            self._sync_button.setText(t("gui.sync_now"))
-            self._message.setText(t("gui.worker_start_failed"))
+    def _restore(self) -> None:
+        """The restore replaces the database, so the app closes it first."""
+        folder, ident = self._folder(), self.services.identity
+        self.shutdown()
+        done = forms.RestoreDialog(None, wiring.recovery_kit(ident), folder).ask()
+        self._again(tab="general")
+        if done:
+            show_message(None, UserMessage(t("restore.done"), "", is_error=False))
 
-    def _link_bank(self) -> None:
-        job = self._client.start([Command.LINK.value], on_done=self._on_worker_done)
-        if job is None:
-            self._message.setText(t("gui.worker_start_failed"))
-
-    def _selected_connection(self) -> dict[str, Any] | None:
-        row = self._connections.currentRow()
-        return self._connection_rows[row] if 0 <= row < len(self._connection_rows) else None
-
-    def _relogin(self) -> None:
-        row = self._selected_connection()
-        if row is None:
+    def _again(self, *, tab: str | None = None, sync: bool = False) -> None:
+        services = open_services(self.services.identity)
+        if services is None:
+            self.qt.quit()
             return
-        self._client.start(
-            item_args(Command.RELOGIN, str(row.get("connection_id", ""))),
-            on_done=self._on_worker_done,
-        )
+        app = App(self.qt, self.theme, services)
+        app.restarted = self.restarted
+        self.restarted(app)
+        app.start(tab)
+        if sync:
+            app.controller.sync_now()
 
-    def _remove(self) -> None:
-        row = self._selected_connection()
-        if row is None:
-            return
-        answer = QMessageBox.question(
-            self,
-            t("gui.tab.connections"),
-            t("gui.remove_confirm", bank=row.get("name", "")),
-        )
-        if answer == QMessageBox.StandardButton.Yes:
-            self._client.start(
-                item_args(Command.REMOVE, str(row.get("connection_id", ""))),
-                on_done=self._on_worker_done,
+    # --- the end ---------------------------------------------------------------------------------
+    def quit(self) -> None:
+        if not self.closed:
+            self.shutdown()
+            self.qt.quit()  # ends an open dialog's loop too
+
+    def shutdown(self) -> None:
+        """Put away the icon, the window and the database; the process goes on."""
+        self.closed = True
+        self.timer.stop()
+        if self.controller.ai is not None:
+            self.controller.ai.stop()
+        self.theme.forget()
+        self.tray.close()
+        self.window.hide()
+        self.window.deleteLater()
+        try:
+            self.services.close()
+        except Exception:
+            log.exception("closing the services failed")
+
+
+def open_services(ident: Identity) -> Services | None:
+    """Open the data. When the keys can't be read, the recovery screen until it works or
+    the user quits (None)."""
+    from tallyport.storage.cipher import DatabaseBusy
+    from tallyport.storage.migrator import SchemaTooNew
+
+    while True:
+        try:
+            services = wiring.build_services(
+                ident,
+                startup=DesktopStartup(ident),
+                worker_path=str(schedule.wrapper_path(ident)),
             )
-
-    # --- settings ---------------------------------------------------------------------------
-
-    def _apply_schedule(self) -> None:
-        from tallyport.gui import schedule
-
+        except SchemaTooNew:
+            log.error("the database is from a newer version")
+            show_message(None, UserMessage(t("worker.schema_too_new"), "", "SCHEMA_TOO_NEW"))
+            return None
+        except DatabaseBusy:
+            log.error("the database stayed busy at start")
+            show_message(None, UserMessage(t("worker.database_in_use"), "", "DATABASE_IN_USE"))
+            return None
+        except pages.recovery_errors() as ex:
+            log.error("keys unavailable at start: %s", type(ex).__name__)
+            kit = wiring.recovery_kit(ident)
+            if forms.ask_recovery(None, kit) is not forms.Outcome.RETRY:
+                return None
+            continue
         try:
-            times = schedule.parse_times_text(self._times.text())
-        except ValueError:
-            self._settings_message.setText(t("gui.schedule_bad"))
+            schedule.repair(ident, services.settings, scheduler=services.scheduler)
+        except Exception:
+            log.exception("could not check the timer")
+        return services
+
+
+def run(ident: Identity, *, tab: str | None, err: Callable[[str], object]) -> int:
+    """`tab` None starts in the tray; a second start opens the first one's window."""
+    qt = QApplication.instance() or QApplication([ident.app_id])
+    assert isinstance(qt, QApplication)
+    qt.setApplicationName(ident.app_id)
+    qt.setApplicationDisplayName(ident.display_name)
+    qt.setDesktopFileName(ident.app_id)
+    qt.setQuitOnLastWindowClosed(False)
+    qt.setWindowIcon(QIcon(str(app_icon_path())))
+    one = SingleInstance(ident)
+    if not one.claim():
+        if tab is not None and not one.tell_running(f"tab:{tab}"):
+            err(t("gui.old_running"))
+            return 1
+        return 0
+    running: list[App] = []
+
+    def message(action: str) -> None:
+        """From a second start. Until the data is open, only remember what to show."""
+        nonlocal tab
+        if running:
+            running[-1].on_action(action)
             return
-        try:
-            self._settings.set("schedule.times", times)
-            registered = schedule.register(self.ident, self._settings)
-        except Exception as ex:
-            log.warning("schedule registration failed: %s", type(ex).__name__)
-            self._settings_message.setText(t("gui.schedule_failed", error=type(ex).__name__))
+        name, arg = split_action(action)
+        if name == Action.TAB and arg in TABS:
+            tab = arg
+        dialog = qt.activeModalWidget()
+        if dialog is not None:
+            dialog.raise_()
+            dialog.activateWindow()
+
+    # Before the data opens: the keyring may keep us waiting, and a second start must
+    # not take that for an old version.
+    one.listen(message)
+    quit_signal = QuitSignal(ident, create=True)
+    early = QTimer()
+    early.timeout.connect(lambda: qt.quit() if quit_signal.is_set() else None)
+    early.start(500)
+    theme = Theme(qt, state_dir(ident) / "theme")
+    # While the keyring keeps this thread waiting, no handler of ours could end it.
+    ends = (signal.SIGTERM, signal.SIGINT)
+    for number in ends:
+        signal.signal(number, signal.SIG_DFL)
+    code = 0
+
+    def begin() -> None:
+        nonlocal code
+        services = open_services(ident)
+        if services is None:
+            code = 1
+            qt.quit()
             return
-        times_text = ", ".join(f"{stamp.hour:02d}:{stamp.minute:02d}" for stamp in registered.times)
-        self._settings_message.setText(t("gui.schedule_applied", times=times_text))
+        app = App(qt, theme, services)
 
-    # --- updates ------------------------------------------------------------------------------
+        def replaced(new: App) -> None:
+            running[:] = [new]
 
-    def _check_updates(self, *, force: bool) -> None:
-        if self._update_thread is not None and self._update_thread.isRunning():
-            return
-        self._update_button.setEnabled(False)
-        self._update_label.setText(t("gui.checking_updates"))
-        thread = _UpdateThread(self._settings, force=force)
-        thread.done.connect(self._on_update_done)
-        self._update_thread = thread
-        thread.start()
+        app.restarted = replaced
+        running.append(app)
+        early.stop()  # the app's own tick looks from here on
+        for number in ends:
+            signal.signal(number, lambda *_: qt.quit())
+        app.start(tab)
 
-    def _on_update_done(self, release: object) -> None:
-        from tallyport.contracts.services import ReleaseInfo
-        from tallyport.gui import updates
+    def wait_for_tray(left: int) -> None:
+        if tray_ready() or not left or tab is not None:
+            begin()
+        else:
+            QTimer.singleShot(TRAY_WAIT_MS, lambda: wait_for_tray(left - 1))
 
-        self._update_button.setEnabled(True)
-        found = release if isinstance(release, ReleaseInfo) else None
-        if found is None:
-            self._update_label.setText(t("gui.no_update"))
-            return
-        self._update_label.setText(t("update.available", version=found.version))
-        updates.notify(self.ident, found)
-        box = QMessageBox(self)
-        box.setText(t("update.available", version=found.version))
-        whats_new = box.addButton(t("update.whats_new"), QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(QMessageBox.StandardButton.Close)
-        box.exec()
-        if box.clickedButton() is whats_new:
-            webbrowser.open(found.url)
+    QTimer.singleShot(0, lambda: wait_for_tray(TRAY_WAIT_TRIES))
+    try:
+        qt.exec()
+    finally:
+        for app in running:
+            if not app.closed:
+                app.shutdown()
+        one.close()
+    return code
 
 
-def run_window(
-    *,
-    ident: Identity,
-    store: SecretStore,
-    db_path: Path | None = None,
-    local_appdata: str | None = None,
-) -> int:
-    """The whole window process: the wizard when it is needed, then the window."""
-    from tallyport.config.settings_store import DbSettingsStore
-    from tallyport.ui.uistate import FILE_NAME, UiStateFile
-    from tallyport.worker.wiring import open_app_database
-
-    app = QApplication.instance() or QApplication(sys.argv[:1])
-    conn = open_app_database(store, ident, local_appdata)
-    settings = DbSettingsStore(conn)
-    state_file = UiStateFile(ident.data_dir(local_appdata) / FILE_NAME)
-    state = state_file.load()
-    if uiwizard.needed(state):
-        from tallyport.gui import wizard
-
-        wizard.run_wizard(
-            ident=ident, store=store, settings=settings, state=state, state_file=state_file
-        )
-    window = Window(
-        ident=ident, store=store, db_path=db_path, local_appdata=local_appdata, settings=settings
-    )
-    window.show()
-    return int(app.exec())  # the event loop's exit code; Any where PySide6 is unresolved
+__all__ = ["App", "open_services", "run"]

@@ -49,10 +49,22 @@ class FakeCollection:
         self.fail_write: FakeSecretError | None = None
         self.fail_delete: FakeSecretError | None = None
         self.calls: list[tuple[str, str]] = []
+        self.locked = False
+        self.unlockable = True  # False: the user closes the wallet's password dialog
+
+    def is_locked(self) -> bool:
+        return self.locked
+
+    def unlock(self) -> bool:
+        self.calls.append(("unlock", ""))
+        self.locked = self.locked and not self.unlockable
+        return self.locked
 
     def search_items(self, attributes: dict[str, str]) -> Any:
         key = (attributes["application"], attributes["target"])
         self.calls.append(("search", key[1]))
+        if self.locked:  # KDE Wallet: a closed wallet simply finds nothing
+            return iter([])
         return iter([self.items[key]] if key in self.items else [])
 
     def create_item(self, label: str, attributes: dict[str, str], secret: bytes) -> FakeItem:
@@ -65,16 +77,36 @@ class FakeCollection:
         return item
 
 
+class FakeConnection:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
 class FakeSecretService:
     """The stand-in the tests inject in place of the secretstorage module."""
 
     def __init__(self) -> None:
         self.collection = FakeCollection()
+        self.connections: list[FakeConnection] = []
+        self.missing = 0  # this many connections fail first: the service isn't up yet
+
+    def _open(self) -> FakeConnection:
+        self.connections.append(FakeConnection())
+        return self.connections[-1]
+
+    def _default(self, _connection: FakeConnection) -> FakeCollection:
+        if self.missing:
+            self.missing -= 1
+            raise FakeSecretError("org.freedesktop.DBus.Error.ServiceUnknown", "not activatable")
+        return self.collection
 
     def module(self) -> Any:
         service = self
         return SimpleNamespace(
-            open_dbus_connection=lambda: None,
-            get_default_collection=lambda connection: service.collection,
+            open_dbus_connection=service._open,
+            get_default_collection=service._default,
             exceptions=SimpleNamespace(SecretStorageException=FakeSecretError),
         )

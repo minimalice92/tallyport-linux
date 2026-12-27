@@ -98,6 +98,8 @@ class Tool:
             "name": self.name,
             "description": self.description,
             "inputSchema": schema,
+            # Every tool only reads (rule 24). Apps that ask before a change need to know.
+            "annotations": {"readOnlyHint": True},
         }
 
 

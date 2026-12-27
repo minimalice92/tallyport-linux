@@ -44,14 +44,14 @@ pip install --require-hashes --no-deps -r requirements/runtime.txt dist/tallypor
 PYTHONPATH=src .venv/bin/python -m tallyport.cli tray
 ```
 
-The tray icon appears in your system tray. **Click** it to open the Tallyport window — General, Connections, Accounts and Settings tabs, the Linux counterpart of the wx window. Without PySide6 installed the click falls back to the read-only web dashboard on `127.0.0.1` (the tray tooltip shows the exact URL; the MCP HTTP port defaults to 47815). **Right-click** it for the menu: Open Dashboard, and Quit.
+One process shows the tray icon and the window. `tray` starts it in the tray; `gui` opens the window, or shows the window of the running one; `tray --quit` ends it.
 
-The icon carries the same four states as the Windows tray — ok (teal), syncing (blue, while the worker holds the sync lock), warning (amber, when a connection needs attention) and error (red, when the dashboard stops unexpectedly, with a desktop notification) — and the tooltip names the state and the dashboard URL. You can also open the window directly: `PYTHONPATH=src .venv/bin/python -m tallyport.cli gui`.
+**Click** the icon to open the Tallyport window: a sidebar with General, Connections, Activity and Settings, and Help and About below them. **Right-click** it for the menu: Sync now, Re-login to a bank when it needs you, Open Tallyport, Connections, Activity, Settings, Help, Pause syncing and Exit. The icon carries the same four states as the Windows tray: ok (green), syncing (blue), warning (amber, when a connection needs attention) and error (red, with a desktop notification), and the tooltip names the state. The [Linux user guide](user-guide-linux.md) covers the window.
 
 Everything else is the same console CLI as Windows:
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m tallyport.cli query "SELECT * FROM accounts"
+PYTHONPATH=src .venv/bin/python -m tallyport.cli query "SELECT * FROM v_accounts"
 PYTHONPATH=src .venv/bin/python -m tallyport.cli describe
 PYTHONPATH=src .venv/bin/python -m tallyport.cli views
 ```
@@ -85,7 +85,7 @@ Sync runs are the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.w
 | Database key, Plaid keys and tokens | Secret Service, targets `tallyport/db-key`, `tallyport/client-id`, `tallyport/secret/<environment>`, `tallyport/item/<id>` |
 | Autostart entry | `~/.config/autostart/tallyport.desktop` (or `$XDG_CONFIG_HOME/autostart`) |
 | Sync schedule | systemd user units `tallyport-sync.*`, run through `~/.local/state/tallyport/sync-worker.sh` |
-| Window and tray locks | `~/.local/state/tallyport/tray.lock`, `gui.lock` (or `$XDG_STATE_HOME/tallyport`) |
+| App lock and the socket a second start talks through | `~/.local/state/tallyport/tray.lock`, `tray.sock` (or `$XDG_STATE_HOME/tallyport`) |
 
 ## Windows → Linux
 
@@ -93,7 +93,7 @@ Sync runs are the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.w
 | --- | --- |
 | Windows Credential Manager (DPAPI) | Secret Service (GNOME Keyring, KeePassXC) |
 | Task Scheduler | systemd user service + timer |
-| wxPython tray and window | StatusNotifierItem icon + dbusmenu, and a Qt window (PySide6-Essentials) |
+| wxPython tray and window | StatusNotifierItem icon and a Qt window (PySide6-Essentials), one process |
 | Named mutexes | `flock` lock files |
 | `%LOCALAPPDATA%\tallyport` | `~/.local/share/tallyport` |
 | Inno Setup installer | run from a checkout (no installer artifact yet) |

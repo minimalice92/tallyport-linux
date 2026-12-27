@@ -12,6 +12,7 @@ wrapper text, the times parsing) are tested without a display.
 from __future__ import annotations
 
 import logging
+import shlex
 import sys
 from pathlib import Path
 from typing import Final
@@ -33,9 +34,23 @@ def wrapper_path(ident: Identity) -> Path:
     return state_dir(ident) / WRAPPER_NAME
 
 
-def wrapper_text(python: str) -> str:
-    """The wrapper's content: the worker's scheduled sync, jitter and all."""
-    return f"#!/bin/sh\nexec {python} -m {_PACKAGE}.worker sync --trigger schedule\n"
+def source_dir() -> Path:
+    """The folder that holds the package (this checkout's src, or site-packages)."""
+    return Path(__file__).resolve().parents[2]
+
+
+def wrapper_text(python: str, source: Path | None = None) -> str:
+    """The wrapper's content: the worker's scheduled sync, jitter and all.
+
+    systemd starts it with none of the launcher's environment, so it has to say where
+    the package is itself: without PYTHONPATH every scheduled sync from a checkout
+    ended in ModuleNotFoundError before it could log anything."""
+    path = shlex.quote(str(source or source_dir()))
+    return (
+        "#!/bin/sh\n"
+        f"PYTHONPATH={path} exec {shlex.quote(python)} -m {_PACKAGE}.worker sync"  # glossary: ok
+        " --trigger schedule\n"
+    )
 
 
 def write_wrapper(ident: Identity, *, python: str | None = None) -> Path:
@@ -51,8 +66,28 @@ def parse_times_text(text: str) -> list[str]:
     """The settings tab's line edit to "HH:MM" strings; ValueError on junk."""
     values = [part.strip() for part in text.split(",") if part.strip()]
     if not values:
-        raise ValueError("no times given")
+        raise ValueError("no times given")  # glossary: ok
     return [f"{t.hour:02d}:{t.minute:02d}" for t in parse_times(values)]
+
+
+def repair(ident: Identity, settings: SettingsStore, *, scheduler: Scheduler | None = None) -> bool:
+    """At start-up: rewrite the wrapper and, when a registered timer is out of date
+    (an older version wrote it, or the checkout moved), register it again. A timer the
+    user never set up, or removed, stays that way. True when something was mended."""
+    from tallyport.platform import make_scheduler
+    from tallyport.worker.schedule import schedule_from_settings
+
+    path = wrapper_path(ident)
+    stale = not path.exists() or path.read_text(encoding="utf-8") != wrapper_text(sys.executable)
+    if stale:
+        write_wrapper(ident)
+    real = scheduler or make_scheduler(ident)
+    schedule = schedule_from_settings(settings)
+    current = getattr(real, "is_current", None)
+    if current is not None and real.is_registered() and not current(schedule, str(path)):
+        real.register(schedule, str(path))
+        stale = True
+    return stale
 
 
 def register(
