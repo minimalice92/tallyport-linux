@@ -103,6 +103,24 @@ def test_paging_follows_the_cursor(make_toolbox: MakeToolbox) -> None:
     assert re.search(r"showing 1-5 of \d+ · cursor", exact), exact  # few matches: exact
 
 
+def test_a_complete_table_says_how_many_rows(make_toolbox: MakeToolbox) -> None:
+    """An AI that has to count the lines itself slips."""
+    box, _, _ = make_toolbox()
+    args: dict[str, Any] = {"from": "2026-11-20", "limit": 500, "fields": "id"}
+    text = text_of(box, "transactions", args)
+    lines = text.splitlines()
+    n = len(lines) - lines.index("id") - 2  # between the column names and the last line
+    assert n > 5 and lines[-1] == f"{n} in all"
+
+    first = text_of(box, "transactions", {**args, "limit": n - 1})
+    m = re.search(rf"showing 1-{n - 1} of {n} · cursor: (\S+)", first)
+    assert m, first
+    rest = text_of(box, "transactions", {**args, "limit": n - 1, "cursor": m.group(1)})
+    assert rest.splitlines()[-1] == f"showing {n}-{n} of {n}, the end"
+    few = text_of(box, "transactions", {**args, "limit": 3})
+    assert "in all" not in few  # cut off: the line above says so
+
+
 def test_amount_range_is_exact(make_toolbox: MakeToolbox) -> None:
     box, _, _ = make_toolbox()
     text = text_of(

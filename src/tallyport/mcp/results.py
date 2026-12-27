@@ -5,7 +5,8 @@ A result is a one-line header (data as of, filters), then tab-separated tables
 with short column names: no nulls (an empty cell), amounts as plain decimals,
 dates as YYYY-MM-DD. Hard caps: 50 rows by default (500 when asked) and 8,000
 characters per result. A capped table ends with "showing 1-50 of 312 · cursor: …"
-and a hint, and the cursor is tied to the filters it was made for.
+and a hint, and the cursor is tied to the filters it was made for. A longer table that
+is complete ends with its number of rows.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ CELL_MAX: Final = 80
 # Room kept for footers and closing lines while rows are added.
 _RESERVE: Final = 400
 _ELLIPSIS: Final = "…"
+EASY_COUNT: Final = 5  # rows an AI can count without a slip
 MAX_CURSOR_DIGITS: Final = 7  # offsets up to 9,999,999
 
 
@@ -129,6 +131,10 @@ class Text:
             if hint:
                 footer += f" · {hint}"
             self.line(footer)
+        elif end > EASY_COUNT:  # say it, or the AI counts the lines itself and slips
+            self.line(
+                f"showing {offset + 1}-{end} of {end}, the end" if offset else f"{end} in all"
+            )
         return shown
 
     def render(self) -> str:
