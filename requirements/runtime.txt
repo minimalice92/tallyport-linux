@@ -440,6 +440,13 @@ python-dateutil==4.0.0 \
     --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c \
     --hash=sha256:d7295ff14fdc0f92f662100bfb6c551d160ca090f2939f1ec5b9794265c03f06
     # via plaid-python
+PySide6-Essentials==6.12.1 ; sys_platform == "linux" \
+    --hash=sha256:57145211a3d42fef0e03053e2e95558e9f46e719a7144533b04d50820666c66c \
+    --hash=sha256:a00502f8690532b30eb5a40fc2b9268cb43448c668030812f29b542c09f5cec2 \
+    --hash=sha256:4974e608791e40f5280a5f6f001151705be0a3f5624c789b953a54ca56939b55 \
+    --hash=sha256:b5b31abbf2d5c64e8b756d81b198744ef62b0a3c47f0e33ca87523fdd369a9ea \
+    --hash=sha256:5a7896a4778b44305181a25770edd324d6177ca89a984ec8d2327285b8e2cbcd
+    # via -r runtime.in
 pywin32==312 ; sys_platform == "win32" \
     --hash=sha256:02ebca0f0242b75292e218065004310d6a477407c09fa449bfe4f6022bc0c0fc \
     --hash=sha256:17948aeadbdb091f0ced6ef0841620794e68327b94ee415571c1203594b7215c \
@@ -468,6 +475,13 @@ secretstorage==3.3.3 ; sys_platform == "linux" \
     --hash=sha256:2403533ef369eca6d2ba81718576c5e0f564d5cca1b58f73a8b23e7d4eeebd77 \
     --hash=sha256:f356e6628222568e3af06f2eba8df495efa13b3b63081dafd4f7d9a7b7bc9f99
     # via -r runtime.in
+shiboken6==6.12.1 ; sys_platform == "linux" \
+    --hash=sha256:65674daaf4722d392c7d01859bf26a38e878a7a7d9d49ae2a8eba49ff70df084 \
+    --hash=sha256:d03e14ac31e1c14929ac3962120000165a14d87ffef518c6b06457786c1b6f03 \
+    --hash=sha256:dfaa78c84515c0ca6c960092e0482e92792073020afaa986e6ac5d4e35fb4cab \
+    --hash=sha256:2f1946526681a6b18c5cb9bc3dd40c30d1eb1e074d5ae092ab05ecdd9b50b8ff \
+    --hash=sha256:91d3cc78364fb9c0c493d1d1bf5ea7815d74ddeac7241f714538006c9ff911d0
+    # via PySide6-Essentials
 sqlcipher3-wheels==0.5.7 \
     --hash=sha256:0016d95db710d81e599fe49b2d0ac9d925d229152f065608d5a15d47597f0ed2 \
     --hash=sha256:023e4540c50b5c44a1ffe40b6f73cb39275bb4b796ed063e8c7d6856dbf29c89 \

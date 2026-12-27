@@ -6,7 +6,9 @@ pip-licenses supplies each package's declared license; the license texts come
 from the files each wheel lists in its metadata (pip-licenses 6.0.2 crashes on
 wheels without a license file, such as nulltype). Hand-kept entries in
 tools/notices/ cover what pip can't see: CPython's bundled libraries, SQLCipher
-and OpenSSL inside sqlcipher3-wheels, wxWidgets, and Inno Setup.
+and OpenSSL inside sqlcipher3-wheels, wxWidgets, PySide6-Essentials and
+shiboken6 (Linux-only, and their wheels carry no license file either), and
+Inno Setup.
 
     python tools/licenses.py check       # fail on any license off the allowlist
     python tools/licenses.py notices     # rewrite THIRD-PARTY-NOTICES.txt
@@ -44,6 +46,8 @@ ALLOWLIST = {
     "CC0-1.0",
     "MPL-2.0",
     "LGPL-2.0-or-later WITH WxWindows-exception-3.1",
+    # PySide6-Essentials and shiboken6 (Linux GUI): the app takes the LGPL branch.
+    "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
 }
 
 # Declared license strings that aren't SPDX, mapped by hand after reading them.
@@ -65,10 +69,21 @@ NOT_BUNDLED = {"numpy"}
 # (platform markers in the lock), declared by hand after reading their
 # metadata: name -> (version, license, source URL). They are bundled on their
 # own platform, where the lane that has them renders them from metadata; the
-# secretstorage notice text is hand-kept in tools/notices/ like the others.
+# secretstorage, PySide6-Essentials and shiboken6 notice texts are hand-kept in
+# tools/notices/ like the others.
 OFF_PLATFORM = {
     "secretstorage": ("3.3.3", "BSD-3-Clause", "https://github.com/mitya57/secretstorage"),
     "pywin32": ("312", "PSF-2.0", "https://github.com/mhammond/pywin32"),
+    "pyside6-essentials": (
+        "6.12.1",
+        "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+        "https://pyside.org",
+    ),
+    "shiboken6": (
+        "6.12.1",
+        "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+        "https://pyside.org",
+    ),
     "wxpython": (
         "4.3.2",
         "LGPL-2.0-or-later WITH WxWindows-exception-3.1",

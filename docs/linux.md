@@ -3,7 +3,7 @@
 
 <h1 align="center">Linux</h1>
 
-Tallyport on Linux keeps the same engine, database and MCP server as Windows, and replaces every platform seam with its Linux counterpart: the tray is a StatusNotifierItem icon, scheduled syncs are systemd user units, locks are `flock` files, and secrets live in the Secret Service (your keyring) instead of Credential Manager.
+Tallyport on Linux keeps the same engine, database and MCP server as Windows, and replaces every platform seam with its Linux counterpart: the tray is a StatusNotifierItem icon, the window is a Qt window (PySide6-Essentials), scheduled syncs are systemd user units, locks are `flock` files, and secrets live in the Secret Service (your keyring) instead of Credential Manager.
 
 ## What you need
 
@@ -22,7 +22,15 @@ python3.14 -m venv .venv
 .venv/bin/python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
 ```
 
-The lock is platform-aware: wxPython and pywin32 install only on Windows, secretstorage only on Linux, so the same command works everywhere.
+The lock is platform-aware: wxPython and pywin32 install only on Windows, secretstorage and PySide6-Essentials only on Linux, so the same command works everywhere.
+
+After installing, leave an apps-menu entry that opens the window:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m tallyport.cli menu-entry enable
+```
+
+It writes `<app-id>.desktop` into `$XDG_DATA_HOME/applications` (or `~/.local/share/applications`), running `... -m tallyport.cli gui` from this checkout. `menu-entry disable` removes it again; `autostart enable` is the separate login entry that runs the tray.
 
 The Linux package lane (`.github/workflows/linux-package.yml`) also builds a wheel and an sdist on pushes and `v*` tags, uploaded as run artifacts with checksums. The wheel carries the code and the `tallyport` command; its runtime dependencies are the locked requirements, installed beside it:
 
@@ -36,7 +44,9 @@ pip install --require-hashes --no-deps -r requirements/runtime.txt dist/tallypor
 PYTHONPATH=src .venv/bin/python -m tallyport.cli tray
 ```
 
-The tray icon appears in your system tray. **Click** it to open the dashboard in your browser — a read-only control panel served on `127.0.0.1` (the tray tooltip shows the exact URL; the MCP HTTP port defaults to 47815). **Right-click** it for the menu: Open Dashboard, and Quit. The tooltip and icon status mirror the tray's Active/Passive state; when the dashboard stops unexpectedly the icon turns red and the desktop gets a notification.
+The tray icon appears in your system tray. **Click** it to open the Tallyport window — General, Connections, Accounts and Settings tabs, the Linux counterpart of the wx window. Without PySide6 installed the click falls back to the read-only web dashboard on `127.0.0.1` (the tray tooltip shows the exact URL; the MCP HTTP port defaults to 47815). **Right-click** it for the menu: Open Dashboard, and Quit.
+
+The icon carries the same four states as the Windows tray — ok (teal), syncing (blue, while the worker holds the sync lock), warning (amber, when a connection needs attention) and error (red, when the dashboard stops unexpectedly, with a desktop notification) — and the tooltip names the state and the dashboard URL. You can also open the window directly: `PYTHONPATH=src .venv/bin/python -m tallyport.cli gui`.
 
 Everything else is the same console CLI as Windows:
 
@@ -65,7 +75,7 @@ Scheduled syncs are systemd **user** units (a oneshot service plus a timer), reg
 systemctl --user list-timers 'tallyport*'
 ```
 
-Sync runs are the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.worker sync` (and `link`, `relogin`, `status`, … — see `contracts/worker.py`). The Windows first-run wizard is not part of the Linux tray; add banks and enter Plaid keys through these commands, and read data through the CLI or MCP tools as in [AI access](ai-access.md).
+Sync runs are the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.worker sync` (and `link`, `relogin`, `status`, … — see `contracts/worker.py`). The first-run wizard runs the first time the window opens: Plaid keys, backup passphrase and folder, sync times, then the first bank — the same steps as the Windows wizard. The Settings tab re-registers the systemd timer when you change the sync times; the timer runs a small wrapper script, `~/.local/state/tallyport/sync-worker.sh` (or `$XDG_STATE_HOME/tallyport`), that execs the worker's scheduled sync.
 
 ## Where things live
 
@@ -74,7 +84,8 @@ Sync runs are the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.w
 | Database, logs, progress | `~/.local/share/tallyport` (or `$XDG_DATA_HOME/tallyport`) |
 | Database key, Plaid keys and tokens | Secret Service, targets `tallyport/db-key`, `tallyport/client-id`, `tallyport/secret/<environment>`, `tallyport/item/<id>` |
 | Autostart entry | `~/.config/autostart/tallyport.desktop` (or `$XDG_CONFIG_HOME/autostart`) |
-| Sync schedule | systemd user units `tallyport-sync.*` |
+| Sync schedule | systemd user units `tallyport-sync.*`, run through `~/.local/state/tallyport/sync-worker.sh` |
+| Window and tray locks | `~/.local/state/tallyport/tray.lock`, `gui.lock` (or `$XDG_STATE_HOME/tallyport`) |
 
 ## Windows → Linux
 
@@ -82,7 +93,7 @@ Sync runs are the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.w
 | --- | --- |
 | Windows Credential Manager (DPAPI) | Secret Service (GNOME Keyring, KeePassXC) |
 | Task Scheduler | systemd user service + timer |
-| wxPython tray window | StatusNotifierItem icon + dbusmenu |
+| wxPython tray and window | StatusNotifierItem icon + dbusmenu, and a Qt window (PySide6-Essentials) |
 | Named mutexes | `flock` lock files |
 | `%LOCALAPPDATA%\tallyport` | `~/.local/share/tallyport` |
 | Inno Setup installer | run from a checkout (no installer artifact yet) |
@@ -90,7 +101,5 @@ Sync runs are the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.w
 ## What is not on Linux yet
 
 - A system package: the lane builds a wheel and sdist, but there is no deb or AppImage yet, and the release assets stay Windows-only.
-- The wx window UI (tabs, tray colours, notifications). The Linux tray shows status in its tooltip and menu; the dashboard is the window.
-- The first-run wizard and in-app update check.
 
 Problems? Start with [Troubleshooting](troubleshooting.md#linux); the security model is unchanged — see [Security](security.md).
