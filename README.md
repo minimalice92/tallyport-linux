@@ -37,7 +37,13 @@ python3.14 -m venv .venv
 .venv/bin/python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
 ```
 
-The lock is platform-aware: wxPython and pywin32 install only on Windows, secretstorage only on Linux, so the same command works everywhere.
+The lock is platform-aware: wxPython and pywin32 install only on Windows, secretstorage and PySide6-Essentials only on Linux, so the same command works everywhere.
+
+After installing, leave an apps-menu entry that opens the window:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m tallyport.cli menu-entry enable
+```
 
 CI also builds a wheel and sdist on every push; they are run artifacts, not a system package. To use the wheel, install it beside the locked runtime requirements:
 
@@ -51,7 +57,7 @@ pip install --require-hashes --no-deps -r requirements/runtime.txt dist/tallypor
 PYTHONPATH=src .venv/bin/python -m tallyport.cli tray
 ```
 
-The tray icon appears in your system tray. **Click** it to open the dashboard in your browser — a read-only control panel served on `127.0.0.1:47815` (the tooltip shows the exact URL). **Right-click** it for the menu: Open Dashboard and Quit. When the dashboard stops unexpectedly the icon turns red and the desktop gets a notification.
+The tray icon appears in your system tray. **Click** it to open the Tallyport window — General, Connections, Accounts and Settings tabs. Without PySide6 installed the click falls back to the read-only web dashboard on `127.0.0.1:47815` (the tooltip shows the exact URL). **Right-click** it for the menu: Open Dashboard and Quit. The icon carries four states — ok (teal), syncing (blue), warning (amber) and error (red, when the dashboard stops unexpectedly, with a desktop notification).
 
 The console CLI works the same as on Windows:
 
@@ -63,7 +69,7 @@ PYTHONPATH=src .venv/bin/python -m tallyport.cli views
 
 ## Your first bank
 
-The Linux tray has no first-run wizard; keys and banks go through the commands. `keys set` prompts for the Plaid client ID and secret, so secrets never touch the command line or the shell history:
+The first-run wizard runs the first time the window opens: Plaid keys, a backup passphrase and folder, the sync times, then your first bank — the same steps as on Windows. Keys can also be set from the command line; `keys set` prompts for the Plaid client ID and secret, so secrets never touch the command line or the shell history:
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m tallyport.cli keys set
@@ -97,11 +103,11 @@ Scheduled syncs are systemd **user** units (a oneshot service plus a timer) at t
 systemctl --user list-timers 'tallyport*'
 ```
 
-A sync run is the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.worker sync` (and `link`, `relogin`, `status`). The worker registers the timer units when running as a packed executable.
+A sync run is the worker itself: `PYTHONPATH=src .venv/bin/python -m tallyport.worker sync` (and `link`, `relogin`, `status`). The Settings tab registers the timer units when you change the sync times; the timer runs a small wrapper script, `~/.local/state/tallyport/sync-worker.sh`, that execs the worker's scheduled sync.
 
 ## Network connections
 
-Tallyport talks only to Plaid's API (`sandbox.plaid.com` or `production.plaid.com`) and Plaid Link (`cdn.plaid.com`, loaded by your browser), for syncing and connecting banks. The dashboard and the MCP connection listen only on `127.0.0.1` unless you allow other devices. There is no telemetry or analytics. See [PRIVACY.md](PRIVACY.md).
+Tallyport talks only to Plaid's API (`sandbox.plaid.com` or `production.plaid.com`) and Plaid Link (`cdn.plaid.com`, loaded by your browser), for syncing and connecting banks, and to `api.github.com` once a day to check for a new release. Nothing about you or your data is sent. The dashboard and the MCP connection listen only on `127.0.0.1` unless you allow other devices. There is no telemetry or analytics. See [PRIVACY.md](PRIVACY.md).
 
 ## Where things live
 
@@ -110,17 +116,16 @@ Tallyport talks only to Plaid's API (`sandbox.plaid.com` or `production.plaid.co
 | Database, logs, progress | `~/.local/share/tallyport` (or `$XDG_DATA_HOME/tallyport`) |
 | Database key, Plaid keys and tokens | Secret Service: `tallyport/db-key`, `tallyport/client-id`, `tallyport/secret/<environment>`, `tallyport/item/<id>` |
 | Autostart entry | `~/.config/autostart/tallyport.desktop` (or `$XDG_CONFIG_HOME/autostart`) |
-| Sync schedule | systemd user units `tallyport-sync.*` |
+| Apps-menu entry | `~/.local/share/applications/tallyport.desktop` (or `$XDG_DATA_HOME/applications`) |
+| Sync schedule | systemd user units `tallyport-sync.*`, run through `~/.local/state/tallyport/sync-worker.sh` |
 
 ## Uninstall
 
-Run `autostart disable`, then remove the checkout and its `.venv`. To start over, also delete `~/.local/share/tallyport` and the `tallyport/*` Secret Service entries (your keyring app manages them). You can revoke Tallyport's access to any bank at [my.plaid.com](https://my.plaid.com).
+Run `autostart disable` and `menu-entry disable`, then remove the checkout and its `.venv`. To start over, also delete `~/.local/share/tallyport` and the `tallyport/*` Secret Service entries (your keyring app manages them). You can revoke Tallyport's access to any bank at [my.plaid.com](https://my.plaid.com).
 
 ## What is not on Linux yet
 
-- A system package: the wheel and sdist are run artifacts; there is no deb or AppImage yet.
-- The wx window UI (tabs, tray colours); the Linux tray shows status in its tooltip and menu, and the dashboard is the window.
-- The first-run wizard and in-app update check.
+- A system package: the wheel and sdist are run artifacts; there is no deb or AppImage yet, and the release assets stay Windows-only.
 
 ## More documentation
 
